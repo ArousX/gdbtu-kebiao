@@ -54,6 +54,23 @@ void main() {
       expect(data.weekNumberForDate(DateTime(2026, 12, 6)), 14);
     });
 
+    test('counts days before the semester start as week 0, not week -1', () {
+      const data = TimetableData(
+        semesterName: '2026-2027学年第一学期',
+        semesterStartMonday: '2026-08-31',
+        totalWeeks: 20,
+        courses: [],
+      );
+
+      // Sunday right before the first Monday, and the Monday a week earlier.
+      expect(data.weekNumberForDate(DateTime(2026, 8, 30)), 0);
+      expect(data.weekNumberForDate(DateTime(2026, 8, 24)), 0);
+      // Two weeks before the semester.
+      expect(data.weekNumberForDate(DateTime(2026, 8, 23)), -1);
+      // Callers that need a displayable week still clamp to 1.
+      expect(data.clampedWeekForDate(DateTime(2026, 8, 30)), 1);
+    });
+
     test('auto-previews tomorrow once today classes finish', () {
       final config = _sampleConfig();
       const mondayClass = CourseItem(
@@ -162,6 +179,46 @@ void main() {
         exemptCourseNames: const ['大学英语（三）'],
       );
       expect(dataWithExempt.coursesForDate(DateTime(2026, 12, 4)), isEmpty);
+    });
+
+    test('keeps hidden manual courses after a refresh', () {
+      const hiddenManual = CourseItem(
+        id: 'manual_hidden',
+        name: '隐藏的蹭课',
+        teacher: '旁听',
+        dayOfWeek: 2,
+        startPeriod: 3,
+        endPeriod: 4,
+        weeks: [14],
+        weeksText: '14周',
+        location: '实训楼101',
+        source: CourseSource.manual,
+        isHidden: true,
+      );
+
+      final syncedOverlapping = CourseItem.fromParserJson({
+        'name': '数据结构与算法分析',
+        'teacher': '陈老师',
+        'dayOfWeek': 2,
+        'startPeriod': 3,
+        'endPeriod': 4,
+        'weeks': [14],
+        'location': '明辨楼404',
+      });
+
+      final result = MergeService.smartMerge(
+        existing: [hiddenManual],
+        incomingSynced: [syncedOverlapping],
+      );
+
+      // Hiding is a display choice: the course must still be in the merged
+      // list (and therefore in storage) after a sync.
+      expect(result.preservedManualCount, 1);
+      final kept = result.mergedCourses.where((c) => c.id == 'manual_hidden');
+      expect(kept.length, 1);
+      expect(kept.single.isHidden, isTrue);
+      // A hidden course must not raise a conflict warning either.
+      expect(result.conflicts, isEmpty);
     });
 
     test('assigns distinct colors to different course names and identical color to same course name', () {

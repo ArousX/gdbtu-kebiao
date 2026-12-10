@@ -1,6 +1,6 @@
 /**
  * GDBTU (广东工商职业技术大学) Kingo PC Timetable Parser & Auto-Sync Helper
- * Version: 2026.12.06.1
+ * Version: 2026.12.10.2
  *
  * Runs locally inside the Flutter InAppWebView. Zero credentials or PII are ever
  * collected or transmitted outside the device.
@@ -29,32 +29,42 @@
    *   "1-4,7-17" -> [1,2,3,4,7,...,17]
    *   "1-3,6-10,12-16", parity="双" -> [2,6,8,10,12,14,16]
    *   "6" -> [6]
+   *
+   * Kingo is not consistent about separators: depending on the page/version it
+   * writes "1-16", "1~16", "1～16", "1至16", appends a "周" suffix, or folds the
+   * parity into the expression ("1-16单周"). Treat all of them as the same
+   * range so a course is never dropped because of spelling.
    */
   function expandWeeks(weeksRaw, parityHint) {
     if (!weeksRaw) return [];
-    const cleaned = String(weeksRaw).replace(/周/g, '').trim();
+    const cleaned = String(weeksRaw)
+      .replace(/周/g, '')
+      .replace(/[~～—–－至]/g, '-')
+      .replace(/[（）()]/g, '')
+      .trim();
     const set = new Set();
     const parts = cleaned.split(/[,，、\s]+/).filter(Boolean);
 
     for (const part of parts) {
-      const rangeMatch = part.match(/^(\d+)-(\d+)$/);
-      if (rangeMatch) {
-        const start = parseInt(rangeMatch[1], 10);
-        const end = parseInt(rangeMatch[2], 10);
-        if (!isNaN(start) && !isNaN(end) && start <= end) {
-          for (let w = start; w <= end; w++) {
-            set.add(w);
-          }
-        }
-      } else if (/^\d+$/.test(part)) {
-        set.add(parseInt(part, 10));
+      // A token may carry its own parity, e.g. "1-16单" from "1-16单周".
+      const token = part.match(/^(\d+)(?:-(\d+))?(单|双)?$/);
+      if (!token) continue;
+      const start = parseInt(token[1], 10);
+      const end = token[2] ? parseInt(token[2], 10) : start;
+      const localParity = token[3] || '';
+      if (isNaN(start) || isNaN(end) || start > end) continue;
+      for (let w = start; w <= end; w++) {
+        if (localParity === '单' && w % 2 === 0) continue;
+        if (localParity === '双' && w % 2 === 1) continue;
+        set.add(w);
       }
     }
 
     let list = Array.from(set).sort((a, b) => a - b);
-    if (parityHint === '单' || parityHint === 'odd') {
+    const hint = String(parityHint || '').replace(/[周\s（）()]/g, '');
+    if (hint === '单' || hint === 'odd') {
       list = list.filter((w) => w % 2 === 1);
-    } else if (parityHint === '双' || parityHint === 'even') {
+    } else if (hint === '双' || hint === 'even') {
       list = list.filter((w) => w % 2 === 0);
     }
     return list;
@@ -82,9 +92,11 @@
     const restHtml = blockHtml.slice(fontMatch.index + fontMatch[0].length);
     const restText = stripTags(restHtml).replace(/\s+/g, ' ').trim();
 
-    // Match: [optional teacher + space] <weeks> [optional 单|双] [<start>(-<end>)] <location>
+    // Match: [optional teacher + space] <weeks> [周] [(]单|双[)] [周] [<start>(-<end>)] <location>
+    // Weeks accept -, ~, ～, —, –, 至 as range separators and a trailing 周;
+    // parity may be wrapped in half- or full-width parentheses.
     const detailRegex =
-      /^(?:(.*?)\s+)?((?:\d+(?:-\d+)?)(?:[,，]\d+(?:-\d+)?)*)\s*(?:(单|双)\s*)?\[(\d+)(?:-(\d+))?\](.*)$/;
+      /^(?:(.*?)\s+)?((?:\d+(?:[-~～—–－至]\d+)?)(?:[,，、]\d+(?:[-~～—–－至]\d+)?)*)\s*周?\s*(?:[（(]?\s*(单|双)\s*周?\s*[）)]?\s*周?)?\s*[\[［](\d+)(?:[-~～](\d+))?[\]］](.*)$/;
     const m = restText.match(detailRegex);
     if (!m) {
       return null;
@@ -103,7 +115,8 @@
     }
 
     const parity = parityChar === '单' ? 'odd' : parityChar === '双' ? 'even' : 'all';
-    const weeksText = parityChar ? `${weeksRaw} ${parityChar}周` : `${weeksRaw}周`;
+    const weeksDisplay = weeksRaw.replace(/周/g, '').trim();
+    const weeksText = parityChar ? `${weeksDisplay} ${parityChar}周` : `${weeksDisplay}周`;
 
     return {
       name: courseName,
@@ -559,7 +572,7 @@
   }
 
   const api = {
-    version: '2026.12.06.3',
+    version: '2026.12.10.2',
     expandWeeks,
     parseCourseBlockHtml,
     parseKingoReportDocument,
