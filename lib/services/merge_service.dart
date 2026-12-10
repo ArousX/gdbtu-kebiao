@@ -44,8 +44,11 @@ class MergeService {
       for (final c in existing) c.id: c,
     };
 
+    // Keep every manual course, hidden ones included: hiding is a display
+    // choice, not a delete. Filtering them out here made them vanish from
+    // storage on the next sync, so "hide" behaved like "remove forever".
     final manualCourses = existing
-        .where((c) => c.source == CourseSource.manual && !c.isHidden)
+        .where((c) => c.source == CourseSource.manual)
         .toList();
 
     final mergedSynced = <CourseItem>[];
@@ -66,6 +69,7 @@ class MergeService {
     // Detect conflicts between preserved manual courses and visible non-exempt synced courses
     final conflicts = <MergeConflict>[];
     for (final manual in manualCourses) {
+      if (manual.isHidden) continue;
       for (final synced in mergedSynced) {
         if (synced.isHidden || exemptCourseNames.contains(synced.name)) {
           continue;

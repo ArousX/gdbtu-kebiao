@@ -77,10 +77,10 @@ class TimetableData {
   int weekNumberForDate(DateTime date) {
     final localDate = DateTime(date.year, date.month, date.day);
     final diffDays = localDate.difference(startMondayDate).inDays;
-    if (diffDays < 0) {
-      return -((-diffDays + 6) ~/ 7);
-    }
-    return (diffDays ~/ 7) + 1;
+    // Floor division, so the days before week 1 belong to week 0 (and earlier
+    // negatives to -1, -2 ...). The previous negative branch rounded the other
+    // way and reported -1 for the Sunday right before the semester started.
+    return (diffDays / 7).floor() + 1;
   }
 
   int clampedWeekForDate(DateTime date) {
