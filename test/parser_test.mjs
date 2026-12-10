@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import parser from '../assets/config/parser.js';
 
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
 // Tiny DOM shim for testing parseKingoReportDocument in Node.js without external packages
 function makeNode(tag, attrs, innerHTML, children = []) {
   return {
@@ -53,6 +55,41 @@ assert.deepEqual(
 );
 assert.deepEqual(parser.expandWeeks('1-5', '单'), [1, 3, 5]);
 assert.deepEqual(parser.expandWeeks('6'), [6]);
+
+// 1b. Week expressions in the wild: "1-16周", "1~16", "1～16", "1至16", "1—3、5"
+assert.deepEqual(parser.expandWeeks('1-16周'), range(1, 16));
+assert.deepEqual(parser.expandWeeks('1~8'), range(1, 8));
+assert.deepEqual(parser.expandWeeks('1～8'), range(1, 8));
+assert.deepEqual(parser.expandWeeks('1至3'), [1, 2, 3]);
+assert.deepEqual(parser.expandWeeks('1—3、5'), [1, 2, 3, 5]);
+assert.deepEqual(parser.expandWeeks('1-16周', '单'), [1, 3, 5, 7, 9, 11, 13, 15]);
+
+// 1c. Course blocks written with a 周 suffix, a tilde range or full-width parity parens
+const blockWeekSuffix = parser.parseCourseBlockHtml(
+  '<font style="font-weight: bolder">大学物理</font>孙老师 1-16周[1-2]致知楼101',
+  2
+);
+assert.ok(blockWeekSuffix, 'course block with trailing 周 should parse');
+assert.deepEqual(blockWeekSuffix.weeks, range(1, 16));
+assert.equal(blockWeekSuffix.weeksText, '1-16周');
+assert.equal(blockWeekSuffix.startPeriod, 1);
+assert.equal(blockWeekSuffix.endPeriod, 2);
+
+const blockTilde = parser.parseCourseBlockHtml(
+  '<font style="font-weight: bolder">线性代数</font>周老师 1~8[3-4]明辨楼201',
+  3
+);
+assert.ok(blockTilde, 'course block with ~ range should parse');
+assert.deepEqual(blockTilde.weeks, range(1, 8));
+
+const blockFullWidthParity = parser.parseCourseBlockHtml(
+  '<font style="font-weight: bolder">体育（羽毛球）</font>吴老师 1-16（单）[5-6]体育馆',
+  4
+);
+assert.ok(blockFullWidthParity, 'course block with full-width parity parens should parse');
+assert.equal(blockFullWidthParity.parity, 'odd');
+assert.deepEqual(blockFullWidthParity.weeks, [1, 3, 5, 7, 9, 11, 13, 15]);
+assert.equal(blockFullWidthParity.location, '体育馆');
 
 // 2. Test computeSemesterStartMonday (same year & cross-year Jan)
 assert.equal(
