@@ -64,6 +64,11 @@ assert.deepEqual(parser.expandWeeks('1至3'), [1, 2, 3]);
 assert.deepEqual(parser.expandWeeks('1—3、5'), [1, 2, 3, 5]);
 assert.deepEqual(parser.expandWeeks('1-16周', '单'), [1, 3, 5, 7, 9, 11, 13, 15]);
 
+// 1a2. Parity written inside the expression instead of after it
+assert.deepEqual(parser.expandWeeks('1-16单周'), [1, 3, 5, 7, 9, 11, 13, 15]);
+assert.deepEqual(parser.expandWeeks('1-16(双)'), [2, 4, 6, 8, 10, 12, 14, 16]);
+assert.deepEqual(parser.expandWeeks('1-8单,10'), [1, 3, 5, 7, 10]);
+
 // 1c. Course blocks written with a 周 suffix, a tilde range or full-width parity parens
 const blockWeekSuffix = parser.parseCourseBlockHtml(
   '<font style="font-weight: bolder">大学物理</font>孙老师 1-16周[1-2]致知楼101',

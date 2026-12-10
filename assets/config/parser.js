@@ -1,6 +1,6 @@
 /**
  * GDBTU (广东工商职业技术大学) Kingo PC Timetable Parser & Auto-Sync Helper
- * Version: 2026.12.10.1
+ * Version: 2026.12.10.2
  *
  * Runs locally inside the Flutter InAppWebView. Zero credentials or PII are ever
  * collected or transmitted outside the device.
@@ -31,30 +31,32 @@
    *   "6" -> [6]
    *
    * Kingo is not consistent about separators: depending on the page/version it
-   * writes "1-16", "1~16", "1～16", "1至16" or appends a "周" suffix. Treat all
-   * of them as the same range so a course is never dropped because of spelling.
+   * writes "1-16", "1~16", "1～16", "1至16", appends a "周" suffix, or folds the
+   * parity into the expression ("1-16单周"). Treat all of them as the same
+   * range so a course is never dropped because of spelling.
    */
   function expandWeeks(weeksRaw, parityHint) {
     if (!weeksRaw) return [];
     const cleaned = String(weeksRaw)
       .replace(/周/g, '')
       .replace(/[~～—–－至]/g, '-')
+      .replace(/[（）()]/g, '')
       .trim();
     const set = new Set();
     const parts = cleaned.split(/[,，、\s]+/).filter(Boolean);
 
     for (const part of parts) {
-      const rangeMatch = part.match(/^(\d+)-(\d+)$/);
-      if (rangeMatch) {
-        const start = parseInt(rangeMatch[1], 10);
-        const end = parseInt(rangeMatch[2], 10);
-        if (!isNaN(start) && !isNaN(end) && start <= end) {
-          for (let w = start; w <= end; w++) {
-            set.add(w);
-          }
-        }
-      } else if (/^\d+$/.test(part)) {
-        set.add(parseInt(part, 10));
+      // A token may carry its own parity, e.g. "1-16单" from "1-16单周".
+      const token = part.match(/^(\d+)(?:-(\d+))?(单|双)?$/);
+      if (!token) continue;
+      const start = parseInt(token[1], 10);
+      const end = token[2] ? parseInt(token[2], 10) : start;
+      const localParity = token[3] || '';
+      if (isNaN(start) || isNaN(end) || start > end) continue;
+      for (let w = start; w <= end; w++) {
+        if (localParity === '单' && w % 2 === 0) continue;
+        if (localParity === '双' && w % 2 === 1) continue;
+        set.add(w);
       }
     }
 
@@ -570,7 +572,7 @@
   }
 
   const api = {
-    version: '2026.12.10.1',
+    version: '2026.12.10.2',
     expandWeeks,
     parseCourseBlockHtml,
     parseKingoReportDocument,
