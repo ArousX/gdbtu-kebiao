@@ -5,6 +5,24 @@ import '../models/timetable_state.dart';
 
 class StorageService {
   static const String _timetableKey = 'gdbtu_timetable_data_v1';
+  static const String _dismissedAnnouncementsKey =
+      'gdbtu_dismissed_announcements_v1';
+
+  Future<Set<String>> loadDismissedAnnouncementIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_dismissedAnnouncementsKey) ?? const [];
+    return list.toSet();
+  }
+
+  Future<void> dismissAnnouncementId(String id) async {
+    final clean = id.trim();
+    if (clean.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_dismissedAnnouncementsKey) ?? const [];
+    if (!list.contains(clean)) {
+      await prefs.setStringList(_dismissedAnnouncementsKey, [...list, clean]);
+    }
+  }
 
   Future<TimetableData> loadTimetable(AppRemoteConfig config) async {
     final prefs = await SharedPreferences.getInstance();

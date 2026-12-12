@@ -37,10 +37,10 @@ function patchAndroidGradle() {
 
   let content = fs.readFileSync(gradlePath, 'utf8');
 
-  // 1. Ensure minSdk >= 21 (required by flutter_inappwebview)
+  // 1. Ensure minSdk >= 23 (required by flutter_secure_storage)
   content = content
-    .replace(/minSdk\s*=\s*flutter\.minSdkVersion/g, 'minSdk = 21')
-    .replace(/minSdkVersion\s+flutter\.minSdkVersion/g, 'minSdkVersion 21');
+    .replace(/minSdk\s*=\s*flutter\.minSdkVersion/g, 'minSdk = 23')
+    .replace(/minSdkVersion\s+flutter\.minSdkVersion/g, 'minSdkVersion 23');
 
   // 2. Enable coreLibraryDesugaring inside compileOptions
   if (!content.includes('coreLibraryDesugaringEnabled') && !content.includes('isCoreLibraryDesugaringEnabled')) {
@@ -235,6 +235,23 @@ function patchAndroidManifest() {
         </provider>
 `;
     xml = xml.replace('</application>', `${receivers}    </application>`);
+  }
+
+  // Ensure WidgetRefreshReceiver is registered (even on pre-patched manifests)
+  if (!xml.includes('WidgetRefreshReceiver')) {
+    const widgetRefreshReceiver = `
+        <receiver
+            android:exported="false"
+            android:name=".WidgetRefreshReceiver">
+            <intent-filter>
+                <action android:name="com.arousx.gdbtu_kebiao.ACTION_WIDGET_REFRESH" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_CHANGED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+`;
+    xml = xml.replace('</application>', `${widgetRefreshReceiver}    </application>`);
   }
 
   fs.writeFileSync(manifestPath, xml, 'utf8');

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/app_config.dart';
 import '../../models/timetable_state.dart';
+import '../../services/credential_service.dart';
 import '../../services/feedback_service.dart';
 import '../../services/native_bridge.dart';
 import '../../services/notification_service.dart';
@@ -64,6 +65,9 @@ class _SettingsScreenState extends State<SettingsScreen>
   ReminderDiagnostics _diag = ReminderDiagnostics.fallback;
   ReleaseInfo? _availableUpdate;
   int _unreadFeedbackReplies = 0;
+  final CredentialService _credentialService = const CredentialService();
+  bool _rememberCredentials = true;
+  SavedCredentials? _savedCredentials;
   bool _checkingUpdate = false;
   bool _syncingCalendar = false;
 
@@ -72,8 +76,19 @@ class _SettingsScreenState extends State<SettingsScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadAppInfo();
+    _loadCredentialState();
     _checkUpdateOnSettingsEntry();
     _checkFeedbackReplies();
+  }
+
+  Future<void> _loadCredentialState() async {
+    final enabled = await _credentialService.isRememberEnabled();
+    final creds = enabled ? await _credentialService.loadCredentials() : null;
+    if (!mounted) return;
+    setState(() {
+      _rememberCredentials = enabled;
+      _savedCredentials = creds;
+    });
   }
 
   Future<void> _checkFeedbackReplies() async {
@@ -777,6 +792,38 @@ class _SettingsScreenState extends State<SettingsScreen>
                     widget.onResync();
                   },
                 ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(Icons.lock_outline_rounded),
+                  title: const Text('记住学号密码（本机加密）'),
+                  subtitle: Text(
+                    _savedCredentials != null
+                        ? '已加密保存学号 ${_savedCredentials!.maskedUsername} · 过期自动填充'
+                        : '仅用 Android Keystore 加密存于本机，绝不上传',
+                  ),
+                  value: _rememberCredentials,
+                  onChanged: (val) async {
+                    await _credentialService.setRememberEnabled(val);
+                    await _loadCredentialState();
+                  },
+                ),
+                if (_savedCredentials != null) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.key_off_outlined),
+                    title: const Text('清除已保存的学号密码'),
+                    subtitle: Text('当前已保存：${_savedCredentials!.maskedUsername}'),
+                    onTap: () async {
+                      await _credentialService.clearCredentials();
+                      await _loadCredentialState();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('已清除本机保存的学号与密码')),
+                        );
+                      }
+                    },
+                  ),
+                ],
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.cloud_done_outlined),

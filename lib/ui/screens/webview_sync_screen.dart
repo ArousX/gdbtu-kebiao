@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../models/app_config.dart';
 import '../../models/course.dart';
+import '../../services/credential_service.dart';
 import '../widgets/metaballs_loading.dart';
 
 class SyncPayload {
@@ -64,6 +65,11 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
   DateTime? _lastRedirectAt;
   int _waitingHomepageTicks = 0;
 
+  final CredentialService _credentialService = const CredentialService();
+  bool _rememberCredentials = true;
+  bool _autoLoginAttempted = false;
+  bool _autoLoginInProgress = false;
+
   String get _initialUrl => widget.isRefreshMode
       ? (widget.config.urls.pcCasLoginUrl.isNotEmpty
           ? widget.config.urls.pcCasLoginUrl
@@ -74,6 +80,7 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
   void initState() {
     super.initState();
     _statusTitle = widget.isRefreshMode ? '正在后台刷新课表' : '正在连接统一身份认证';
+    _loadCredentialPreference();
     if (kIsWeb) {
       _runWebPreviewDemoSync();
     } else {
@@ -225,6 +232,109 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
     super.dispose();
   }
 
+  Future<void> _loadCredentialPreference() async {
+    final enabled = await _credentialService.isRememberEnabled();
+    if (mounted) {
+      setState(() => _rememberCredentials = enabled);
+    }
+  }
+
+  Future<void> _injectCasCredentialCaptureHook() async {
+    final controller = _controller;
+    if (controller == null || kIsWeb || !_rememberCredentials) return;
+    await controller.evaluateJavascript(source: '''
+(function() {
+  if (window.__gdbtuCredHooked) return;
+  const pw = document.querySelector('input[type="password"], #password');
+  if (!pw) return;
+  const form = pw.closest('form') || document;
+  const user = form.querySelector('#username, input[name="username"], input[name="user"], input[type="text"], input[type="tel"]');
+  if (!user) return;
+  window.__gdbtuCredHooked = true;
+  const send = function() {
+    const u = (user.value || '').trim();
+    const p = pw.value || '';
+    if (u && p && window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+      window.flutter_inappwebview.callHandler('onCasCredentialsCaptured', { username: u, password: p });
+    }
+  };
+  if (form && form.tagName === 'FORM') {
+    form.addEventListener('submit', send, true);
+  }
+  const btns = form.querySelectorAll('#login-submit, button[type="submit"], input[type="submit"], .login-btn, button');
+  btns.forEach(function(b) { b.addEventListener('click', send, true); });
+})();
+''');
+  }
+
+  Future<void> _handleLoginRequiredStage() async {
+    await _injectCasCredentialCaptureHook();
+    if (_rememberCredentials && !_autoLoginAttempted && !_autoLoginInProgress) {
+      _autoLoginInProgress = true;
+      try {
+        final creds = await _credentialService.loadCredentials();
+        if (creds != null && _controller != null && mounted && !_finished) {
+          _autoLoginAttempted = true;
+          final res = await _controller!.evaluateJavascript(source: '''
+(function(u, p) {
+  const pw = document.querySelector('input[type="password"], #password');
+  if (!pw) return 'NO_FORM';
+  const form = pw.closest('form') || document;
+  const user = form.querySelector('#username, input[name="username"], input[name="user"], input[type="text"], input[type="tel"]');
+  if (!user) return 'NO_FORM';
+  const errEl = document.querySelector('#msg, .errors, .alert-danger, .error-msg, #errormsg, .tip-err');
+  const errText = errEl ? (errEl.innerText || '').trim() : '';
+  if (errText.length > 0 && /错误|失败|锁定|无效|验证码/.test(errText)) return 'HAS_ERROR';
+  const captcha = form.querySelector('input[name*="captcha" i], #captcha, input[name*="code" i][type="text"]');
+  if (captcha && captcha.offsetParent !== null) return 'HAS_CAPTCHA';
+  const setVal = function(el, val) {
+    const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+    if (proto && proto.set) proto.set.call(el, val);
+    else el.value = val;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  setVal(user, u);
+  setVal(pw, p);
+  const btn = form.querySelector('#login-submit, button[type="submit"], input[type="submit"], .login-btn, button');
+  if (btn) btn.click();
+  else if (typeof form.submit === 'function') form.submit();
+  return 'SUBMITTED';
+})(${jsonEncode(creds.username)}, ${jsonEncode(creds.password)})
+''');
+          if (!mounted || _finished) return;
+          if (res == 'SUBMITTED') {
+            setState(() {
+              _statusTitle = '正在使用本机加密凭据自动登录';
+              _statusSubtitle = '学号 ${creds.maskedUsername} · 仅本机 Keystore 加密存储';
+            });
+            return;
+          }
+          if (res == 'HAS_ERROR' || res == 'HAS_CAPTCHA') {
+            setState(() {
+              _hideWebViewWithMetaBalls = false;
+              _userForcedWebViewVisible = false;
+              _statusTitle = '请确认账号密码或输入验证码后登录';
+            });
+            return;
+          }
+        }
+      } finally {
+        _autoLoginInProgress = false;
+      }
+    }
+
+    if (_hideWebViewWithMetaBalls && mounted) {
+      setState(() {
+        _hideWebViewWithMetaBalls = false;
+        _userForcedWebViewVisible = false;
+        _statusTitle = widget.isRefreshMode
+            ? '登录态已过期，请重新登录统一身份认证'
+            : '请登录统一身份认证，登录后后台自动同步';
+      });
+    }
+  }
+
   void _armSlowFallbackTimer() {
     _slowFallbackTimer?.cancel();
     _showSlowFallbackButton = false;
@@ -296,16 +406,7 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
 
       switch (stage) {
         case 'LOGIN_REQUIRED':
-          // Reveal WebView ONLY while the student needs to log in
-          if (_hideWebViewWithMetaBalls) {
-            setState(() {
-              _hideWebViewWithMetaBalls = false;
-              _userForcedWebViewVisible = false;
-              _statusTitle = widget.isRefreshMode
-                  ? '登录态已过期，请重新登录统一身份认证'
-                  : '请登录统一身份认证，登录后后台自动同步';
-            });
-          }
+          await _handleLoginRequiredStage();
           break;
 
         case 'NAVIGATE':
@@ -454,6 +555,7 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
     await CookieManager.instance().deleteAllCookies();
     _lastRedirectedTarget = null;
     _waitingHomepageTicks = 0;
+    _autoLoginAttempted = true;
     setState(() {
       _hideWebViewWithMetaBalls = false;
       _userForcedWebViewVisible = false;
@@ -584,6 +686,25 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
                         ),
                         onWebViewCreated: (controller) {
                           _controller = controller;
+                          controller.addJavaScriptHandler(
+                            handlerName: 'onCasCredentialsCaptured',
+                            callback: (args) async {
+                              if (!_rememberCredentials || args.isEmpty) return;
+                              final uri = await controller.getUrl();
+                              if (!_isAllowedHost(uri)) return;
+                              final raw = args.first;
+                              if (raw is Map) {
+                                final u = (raw['username'] ?? '').toString().trim();
+                                final p = (raw['password'] ?? '').toString();
+                                if (u.isNotEmpty && p.isNotEmpty) {
+                                  await _credentialService.saveCredentials(
+                                    username: u,
+                                    password: p,
+                                  );
+                                }
+                              }
+                            },
+                          );
                           _startPolling();
                         },
                         onProgressChanged: (_, progress) {
@@ -601,6 +722,40 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
                           }
                           return false;
                         },
+                      ),
+                    ),
+                  if (!showCover && !kIsWeb)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 6),
+                      color: scheme.surfaceContainerHighest,
+                      child: SafeArea(
+                        top: false,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.lock_outline_rounded,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                '记住学号密码（仅本机 Keystore 加密存储）',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            Switch.adaptive(
+                              value: _rememberCredentials,
+                              onChanged: (val) async {
+                                setState(() => _rememberCredentials = val);
+                                await _credentialService
+                                    .setRememberEnabled(val);
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                 ],

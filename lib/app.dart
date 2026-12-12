@@ -3,6 +3,7 @@ import 'models/app_config.dart';
 import 'models/course.dart';
 import 'models/timetable_state.dart';
 import 'services/config_service.dart';
+import 'services/credential_service.dart';
 import 'services/merge_service.dart';
 import 'services/native_bridge.dart';
 import 'services/notification_service.dart';
@@ -14,6 +15,7 @@ import 'ui/theme/app_theme.dart';
 
 class AppController extends ChangeNotifier {
   final ConfigService _configService = ConfigService();
+  final CredentialService _credentialService = const CredentialService();
   final StorageService _storageService = StorageService();
   final WidgetService _widgetService = WidgetService();
   final NotificationService _notificationService = NotificationService();
@@ -21,6 +23,7 @@ class AppController extends ChangeNotifier {
   bool _isReady = false;
   late AppRemoteConfig _config;
   late TimetableData _data;
+  Set<String> _dismissedAnnouncementIds = const {};
 
   bool get isReady => _isReady;
   AppRemoteConfig get config => _isReady
@@ -31,9 +34,27 @@ class AppController extends ChangeNotifier {
       : _config;
   TimetableData get data => _data;
 
+  AnnouncementConfig? get activeAnnouncement {
+    if (!_isReady) return null;
+    final ann = _config.announcement;
+    if (ann == null || !ann.isActiveAt(DateTime.now())) return null;
+    if (ann.dismissible && _dismissedAnnouncementIds.contains(ann.id)) {
+      return null;
+    }
+    return ann;
+  }
+
+  Future<void> dismissAnnouncement(String id) async {
+    await _storageService.dismissAnnouncementId(id);
+    _dismissedAnnouncementIds = {..._dismissedAnnouncementIds, id};
+    notifyListeners();
+  }
+
   Future<void> initialize() async {
     _config = await _configService.loadInitialConfig();
     final loaded = await _storageService.loadTimetable(_config);
+    _dismissedAnnouncementIds =
+        await _storageService.loadDismissedAnnouncementIds();
     // Ensure existing cached courses also have collision-free distinct colors by name
     _data = loaded.copyWith(
       courses: MergeService.assignDistinctColorsByName(loaded.courses),
@@ -288,9 +309,15 @@ class AppController extends ChangeNotifier {
 
   Future<void> clearAllData() async {
     await _storageService.clearTimetable();
+    await _credentialService.clearCredentials();
     _data = TimetableData.empty(_config);
     notifyListeners();
     await _syncSideEffects();
+  }
+
+  Future<void> onAppResumed() async {
+    if (!_isReady) return;
+    await _widgetService.syncWidgets(_data, config);
   }
 
   Future<void> _syncSideEffects() async {
@@ -307,17 +334,27 @@ class GdbtuKebiaoApp extends StatefulWidget {
   State<GdbtuKebiaoApp> createState() => _GdbtuKebiaoAppState();
 }
 
-class _GdbtuKebiaoAppState extends State<GdbtuKebiaoApp> {
+class _GdbtuKebiaoAppState extends State<GdbtuKebiaoApp>
+    with WidgetsBindingObserver {
   final AppController _controller = AppController();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller.initialize();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _controller.onAppResumed();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }

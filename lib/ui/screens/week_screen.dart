@@ -4,6 +4,7 @@ import '../../models/app_config.dart';
 import '../../models/course.dart';
 import '../../models/timetable_state.dart';
 import '../theme/app_theme.dart';
+import '../widgets/announcement_banner.dart';
 import '../widgets/tactile_tap.dart';
 
 class WeekScreen extends StatefulWidget {
@@ -12,6 +13,8 @@ class WeekScreen extends StatefulWidget {
   final void Function(CourseItem course) onCourseTap;
   final VoidCallback onSyncTap;
   final String? hiddenFlyingCourseId;
+  final AnnouncementConfig? announcement;
+  final ValueChanged<String>? onDismissAnnouncement;
 
   const WeekScreen({
     super.key,
@@ -20,6 +23,8 @@ class WeekScreen extends StatefulWidget {
     required this.onCourseTap,
     required this.onSyncTap,
     this.hiddenFlyingCourseId,
+    this.announcement,
+    this.onDismissAnnouncement,
   });
 
   @override
@@ -237,11 +242,32 @@ class WeekScreenState extends State<WeekScreen> {
   @override
   Widget build(BuildContext context) {
     if (!widget.data.hasAnyCourses) {
-      return Center(
-        child: FilledButton(
-          onPressed: widget.onSyncTap,
-          child: const Text('同步教务课表后查看周视图'),
-        ),
+      if (widget.announcement == null) {
+        return Center(
+          child: FilledButton(
+            onPressed: widget.onSyncTap,
+            child: const Text('同步教务课表后查看周视图'),
+          ),
+        );
+      }
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: AnnouncementBanner(
+              announcement: widget.announcement!,
+              onDismissAnnouncement: widget.onDismissAnnouncement,
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: FilledButton(
+                onPressed: widget.onSyncTap,
+                child: const Text('同步教务课表后查看周视图'),
+              ),
+            ),
+          ),
+        ],
       );
     }
 
@@ -249,6 +275,14 @@ class WeekScreenState extends State<WeekScreen> {
 
     return Column(
       children: [
+        if (widget.announcement != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: AnnouncementBanner(
+              announcement: widget.announcement!,
+              onDismissAnnouncement: widget.onDismissAnnouncement,
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 2, 12, 6),
           child: Row(

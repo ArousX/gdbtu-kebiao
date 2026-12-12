@@ -166,6 +166,60 @@ class SemesterFallback {
       };
 }
 
+class AnnouncementConfig {
+  final String id;
+  final String title;
+  final String content;
+  final String level; // 'info' | 'warning'
+  final String? expiresAt;
+  final bool dismissible;
+
+  const AnnouncementConfig({
+    required this.id,
+    required this.title,
+    required this.content,
+    this.level = 'info',
+    this.expiresAt,
+    this.dismissible = true,
+  });
+
+  bool isActiveAt(DateTime now) {
+    if (id.trim().isEmpty || (title.trim().isEmpty && content.trim().isEmpty)) {
+      return false;
+    }
+    final expStr = expiresAt?.trim();
+    if (expStr != null && expStr.isNotEmpty) {
+      final exp = DateTime.tryParse(expStr);
+      if (exp != null && now.isAfter(exp)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  factory AnnouncementConfig.fromJson(Map<String, dynamic> json) {
+    return AnnouncementConfig(
+      id: (json['id'] as String?)?.trim() ?? '',
+      title: (json['title'] as String?)?.trim() ?? '',
+      content: (json['content'] as String?)?.trim() ?? '',
+      level: ((json['level'] as String?)?.trim().toLowerCase() == 'warning')
+          ? 'warning'
+          : 'info',
+      expiresAt: (json['expiresAt'] as String?)?.trim(),
+      dismissible: json['dismissible'] as bool? ?? true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'content': content,
+        'level': level,
+        if (expiresAt != null && expiresAt!.isNotEmpty) 'expiresAt': expiresAt,
+        'dismissible': dismissible,
+      };
+}
+
 class AppRemoteConfig {
   static const String campusXinghu = 'xinghu';
   static const String campusDawang = 'dawang';
@@ -207,6 +261,7 @@ class AppRemoteConfig {
   final SemesterFallback semesterFallback;
   final List<BellPeriod> bellSchedule;
   final Map<String, CampusSchedulePreset> campusSchedules;
+  final AnnouncementConfig? announcement;
 
   const AppRemoteConfig({
     required this.schemaVersion,
@@ -218,6 +273,7 @@ class AppRemoteConfig {
     required this.semesterFallback,
     required this.bellSchedule,
     this.campusSchedules = const {},
+    this.announcement,
   });
 
   static String campusDisplayName(String campusId) {
@@ -252,6 +308,7 @@ class AppRemoteConfig {
       semesterFallback: semesterFallback,
       bellSchedule: effective,
       campusSchedules: campusSchedules,
+      announcement: announcement,
     );
   }
 
@@ -321,6 +378,11 @@ class AppRemoteConfig {
       bellSchedule:
           baseSchedule.isNotEmpty ? baseSchedule : defaultXinghuBellSchedule,
       campusSchedules: parsedCampuses,
+      announcement: json['announcement'] is Map<String, dynamic>
+          ? AnnouncementConfig.fromJson(
+              json['announcement'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 
@@ -338,6 +400,7 @@ class AppRemoteConfig {
         'campusSchedules': campusSchedules.map(
           (k, v) => MapEntry(k, v.toJson()),
         ),
+        if (announcement != null) 'announcement': announcement!.toJson(),
       };
 
   String toRawJson() => jsonEncode(toJson());

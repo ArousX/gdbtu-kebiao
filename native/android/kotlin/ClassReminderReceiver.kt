@@ -350,6 +350,7 @@ class ClassReminderReceiver : BroadcastReceiver() {
             val title = intent.getStringExtra("title") ?: "GClass 课刻提醒"
             val body = intent.getStringExtra("body") ?: "即将上课，请准备好前往教室"
             NativeAlarmHelper.postNotificationNow(context, id, title, body)
+            WidgetScheduleResolver.triggerAllWidgetsRefresh(context)
         } finally {
             try {
                 if (wakeLock?.isHeld == true) {
@@ -368,6 +369,7 @@ class ReminderBootReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON"
         ) {
             NativeAlarmHelper.restorePersistedAlarms(context)
+            WidgetScheduleResolver.triggerAllWidgetsRefresh(context)
         }
     }
 }

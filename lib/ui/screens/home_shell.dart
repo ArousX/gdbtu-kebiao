@@ -387,6 +387,9 @@ class _HomeShellState extends State<HomeShell> {
                       key: _weekKey,
                       data: data,
                       config: config,
+                      announcement: widget.controller.activeAnnouncement,
+                      onDismissAnnouncement:
+                          widget.controller.dismissAnnouncement,
                       onCourseTap: _openCourseDetail,
                       onSyncTap: () => _openSyncWithOnboarding(),
                       hiddenFlyingCourseId: _flyingCourseId,

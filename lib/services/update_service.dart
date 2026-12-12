@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'native_bridge.dart';
@@ -13,6 +14,7 @@ class ReleaseInfo {
   final String downloadFilename;
   final List<String> notes;
   final int? apkSizeBytes;
+  final String? apkSha256;
 
   const ReleaseInfo({
     required this.appName,
@@ -23,6 +25,7 @@ class ReleaseInfo {
     required this.downloadFilename,
     required this.notes,
     this.apkSizeBytes,
+    this.apkSha256,
   });
 
   String get sizeLabel {
@@ -48,12 +51,26 @@ class UpdateCheckResult {
 }
 
 class UpdateService {
+  static const String _trustedHost = 'arousx.fun';
   static const String _releaseBase = 'https://arousx.fun/kebiao/';
   static const String _releaseJsonUrl = 'https://arousx.fun/kebiao/release.json';
 
-  static Uri _resolveApkUri(String rawUrl) {
-    final base = Uri.parse(_releaseBase);
-    return base.resolve(rawUrl);
+  @visibleForTesting
+  static bool isAllowedApkUri(Uri uri) {
+    return uri.scheme == 'https' &&
+        uri.userInfo.isEmpty &&
+        uri.host.toLowerCase() == _trustedHost;
+  }
+
+  @visibleForTesting
+  static Uri? resolveAndValidateApkUri(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null) return null;
+    final resolved = Uri.parse(_releaseBase).resolveUri(parsed);
+    if (!isAllowedApkUri(resolved)) return null;
+    return resolved;
   }
 
   static int _compareSemver(String a, String b) {
@@ -87,7 +104,20 @@ class UpdateService {
       final version = (map['version'] as String?)?.trim() ?? '1.0.0';
       final versionCode = (map['versionCode'] as num?)?.toInt() ?? 1;
       final rawApkUrl = (map['apkUrl'] as String?)?.trim() ?? './gdbtu-kebiao.apk';
-      final resolvedApk = _resolveApkUri(rawApkUrl).toString();
+      final resolvedApkUri = resolveAndValidateApkUri(rawApkUrl);
+      if (resolvedApkUri == null) {
+        return UpdateCheckResult(
+          localInfo: local,
+          hasUpdate: false,
+          error: '更新地址不受信任，已拦截',
+        );
+      }
+      final resolvedApk = resolvedApkUri.toString();
+      final rawSha256 = (map['apkSha256'] as String?)?.trim().toLowerCase();
+      final apkSha256 =
+          (rawSha256 != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(rawSha256))
+              ? rawSha256
+              : null;
       final notes = ((map['notes'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList();
@@ -117,6 +147,7 @@ class UpdateService {
             (map['downloadFilename'] as String?) ?? 'GClass-v$version.apk',
         notes: notes,
         apkSizeBytes: sizeBytes,
+        apkSha256: apkSha256,
       );
 
       final newer = (remote.versionCode > local.versionCode) ||
@@ -153,6 +184,10 @@ class UpdateService {
   }) async {
     if (kIsWeb) {
       throw UnsupportedError('Web 预览环境不支持直接安装 APK');
+    }
+    final apkUri = Uri.tryParse(release.apkUrl);
+    if (apkUri == null || !isAllowedApkUri(apkUri)) {
+      throw StateError('更新地址不受信任，已拦截');
     }
     final local = await NativeBridge.getAppInfo();
     if (local.cacheDir.isEmpty) {
@@ -191,7 +226,21 @@ class UpdateService {
 
       final savedLen = await outFile.length();
       if (savedLen < 100 * 1024) {
+        if (await outFile.exists()) {
+          await outFile.delete();
+        }
         throw StateError('下载文件不完整，请重试');
+      }
+
+      final expectedSha = release.apkSha256?.trim().toLowerCase();
+      if (expectedSha != null && expectedSha.isNotEmpty) {
+        final digest = await sha256.bind(outFile.openRead()).first;
+        if (digest.toString().toLowerCase() != expectedSha) {
+          if (await outFile.exists()) {
+            await outFile.delete();
+          }
+          throw StateError('安装包完整性校验失败，请重试');
+        }
       }
       return outFile.path;
     } finally {

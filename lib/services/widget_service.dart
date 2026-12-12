@@ -42,6 +42,8 @@ class WidgetService {
           ? '明日预告 · 第${primary.weekNumber}周 $dowLabel'
           : '第${primary.weekNumber}周 · $dowLabel ${primary.date.month}/${primary.date.day}';
 
+      final payloadJson = _buildSchedulePayloadJson(data, config);
+
       if (!data.hasAnyCourses) {
         await _saveAll({
           'widget_mode': 'empty',
@@ -51,6 +53,7 @@ class WidgetService {
           'widget_next_room': '首次登录自动同步',
           'widget_next_time': '之后离线秒开',
           'widget_list_json': '[]',
+          'widget_schedule_payload_json': payloadJson,
           'widget_updated_at': now.toIso8601String(),
         });
         return;
@@ -65,6 +68,7 @@ class WidgetService {
           'widget_next_room': '今明两天暂无排课',
           'widget_next_time': '点击查看整周课表',
           'widget_list_json': '[]',
+          'widget_schedule_payload_json': payloadJson,
           'widget_updated_at': now.toIso8601String(),
         });
         return;
@@ -123,11 +127,46 @@ class WidgetService {
         'widget_next_time':
             '${config.timeRangeLabel(nextCourse.startPeriod, nextCourse.endPeriod)} · $nextPeriodLabel',
         'widget_list_json': jsonEncode(listItems),
+        'widget_schedule_payload_json': payloadJson,
         'widget_updated_at': now.toIso8601String(),
       });
     } catch (_) {
       // Never block main UI if widget sync fails
     }
+  }
+
+  String _buildSchedulePayloadJson(TimetableData data, AppRemoteConfig config) {
+    final periods = config.bellSchedule
+        .map((p) => {
+              'period': p.period,
+              'start': p.start,
+              'end': p.end,
+              'startMin': p.startMinutes,
+              'endMin': p.endMinutes,
+            })
+        .toList();
+
+    final courses = data.courses
+        .where((c) => !data.isCourseHiddenOrExempt(c))
+        .map((c) => {
+              'name': c.name,
+              'room': c.location,
+              'teacher': c.teacher,
+              'dayOfWeek': c.dayOfWeek,
+              'startPeriod': c.startPeriod,
+              'endPeriod': c.endPeriod,
+              'weeks': c.weeks,
+              'isRetake': c.isRetake,
+            })
+        .toList();
+
+    return jsonEncode({
+      'hasAnyCourses': data.hasAnyCourses,
+      'semesterStartMonday': data.semesterStartMonday,
+      'totalWeeks': data.totalWeeks,
+      'periods': periods,
+      'courses': courses,
+    });
   }
 
   Future<void> _saveAll(Map<String, String> values) async {
