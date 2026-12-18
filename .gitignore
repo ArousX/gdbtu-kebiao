@@ -24,3 +24,7 @@ Thumbs.db
 *.keystore
 key.properties
 preview/
+
+# Local private AI handoff notes (NEVER commit to public repo!)
+docs/GCLASS_KEBIAN_PROJECT.md
+GCLASS_KEBIAN_PROJECT.md
