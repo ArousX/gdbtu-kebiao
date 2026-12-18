@@ -73,6 +73,7 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
   bool _unmountWebView = false;
   bool _isExitingCover = false;
   bool _finished = false;
+  bool _isProbing = false;
   double _loadProgress = 0;
 
   String? _detectedSemesterName;
@@ -557,7 +558,7 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
   void _startPolling() {
     _probeTimer?.cancel();
     _probeTimer = Timer.periodic(
-      const Duration(milliseconds: 900),
+      const Duration(milliseconds: 300),
       (_) => _probePage(),
     );
   }
@@ -625,29 +626,46 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
   }
 
   Future<void> _probePage({bool manualTrigger = false}) async {
-    if (_finished || _controller == null) return;
-    final currentUri = await _controller!.getUrl();
-    if (!_isAllowedHost(currentUri)) return;
-
+    if (_finished || _controller == null || _isProbing) return;
+    _isProbing = true;
     try {
-      final hasParser = await _controller!.evaluateJavascript(
-        source:
-            "Boolean(window.__GDBTU_PARSER__ && typeof window.__GDBTU_PARSER__.probeWebViewState === 'function')",
-      );
+      final currentUri =
+          await _controller!.getUrl().timeout(const Duration(seconds: 3));
+      if (!_isAllowedHost(currentUri)) {
+        debugPrint('[KebiaoSync] skip host: ${currentUri?.host}');
+        return;
+      }
+
+      final hasParser = await _controller!
+          .evaluateJavascript(
+            source:
+                "Boolean(window.__GDBTU_PARSER__ && typeof window.__GDBTU_PARSER__.probeWebViewState === 'function')",
+          )
+          .timeout(const Duration(seconds: 3));
       if (hasParser != true) {
-        await _controller!.evaluateJavascript(source: widget.parserScript);
+        await _controller!
+            .evaluateJavascript(source: widget.parserScript)
+            .timeout(const Duration(seconds: 4));
       }
 
       final configJson = jsonEncode(widget.config.toJson());
       final modeJson = jsonEncode(_modeJsName);
-      final rawResult = await _controller!.evaluateJavascript(
-        source:
-            'JSON.stringify(window.__GDBTU_PARSER__.probeWebViewState($configJson, $modeJson))',
-      );
-      if (rawResult == null || rawResult is! String) return;
+      final rawResult = await _controller!
+          .evaluateJavascript(
+            source:
+                'JSON.stringify(window.__GDBTU_PARSER__.probeWebViewState($configJson, $modeJson))',
+          )
+          .timeout(const Duration(seconds: 3));
+      if (rawResult == null || rawResult is! String) {
+        debugPrint('[KebiaoSync] null rawResult on ${currentUri?.path}');
+        return;
+      }
 
       final state = jsonDecode(rawResult) as Map<String, dynamic>;
       final stage = state['stage'] as String? ?? 'LOADING';
+      debugPrint(
+        '[KebiaoSync] stage=$stage path=${currentUri?.path} prog=${state['progress'] ?? ''}',
+      );
 
       if (!mounted || _finished) return;
 
@@ -753,13 +771,18 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
         case 'WAITING_EXAMS':
           final prog = state['progress'] as Map<String, dynamic>?;
           final msg = prog?['message'] as String?;
-          setState(() {
-            _hideWebViewWithMetaBalls = true;
-            _statusTitle = '正在同步本学期考试安排';
-            _statusSubtitle = (msg != null && msg.isNotEmpty)
-                ? msg
-                : '正在查询本学期考试轮次...';
-          });
+          final nextSub = (msg != null && msg.isNotEmpty)
+              ? msg
+              : '正在查询本学期考试轮次...';
+          if (!_hideWebViewWithMetaBalls ||
+              _statusTitle != '正在同步本学期考试安排' ||
+              _statusSubtitle != nextSub) {
+            setState(() {
+              _hideWebViewWithMetaBalls = true;
+              _statusTitle = '正在同步本学期考试安排';
+              _statusSubtitle = nextSub;
+            });
+          }
           break;
 
         case 'EXAM_DONE':
@@ -880,8 +903,11 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
             );
           }
       }
-    } catch (_) {
+    } catch (err) {
+      debugPrint('[KebiaoSync] probe err: $err');
       // Page might be mid-navigation; next poll tick will retry safely
+    } finally {
+      _isProbing = false;
     }
   }
 
@@ -1004,9 +1030,13 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              _statusTitle,
+                              _statusSubtitle.isNotEmpty
+                                  ? '$_statusTitle · $_statusSubtitle'
+                                  : _statusTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
                                 color: scheme.onPrimaryContainer,
                               ),
@@ -1031,7 +1061,25 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
                           javaScriptCanOpenWindowsAutomatically: true,
                           useWideViewPort: true,
                           loadWithOverviewMode: true,
+                          useShouldInterceptRequest: true,
                         ),
+                        shouldInterceptRequest: (_, request) async {
+                          final uri = request.url;
+                          final host = uri.host.toLowerCase();
+                          final path = uri.path.toLowerCase();
+                          if (host == 'localhost.lodop.net' ||
+                              ((host == 'localhost' || host == '127.0.0.1') &&
+                                  path.contains('clodop'))) {
+                            return WebResourceResponse(
+                              contentType: 'application/javascript',
+                              contentEncoding: 'utf-8',
+                              statusCode: 200,
+                              reasonPhrase: 'OK',
+                              data: Uint8List(0),
+                            );
+                          }
+                          return null;
+                        },
                         onWebViewCreated: (controller) {
                           _controller = controller;
                           controller.addJavaScriptHandler(
@@ -1069,11 +1117,23 @@ class _WebViewSyncScreenState extends State<WebViewSyncScreen> {
                               uri != null &&
                               uri.scheme.toLowerCase() != 'about' &&
                               !_isAllowedNavigationUri(uri)) {
+                            debugPrint('[KebiaoSync] blocked nav: ${uri.host}${uri.path}');
                             return NavigationActionPolicy.CANCEL;
                           }
                           return NavigationActionPolicy.ALLOW;
                         },
-                        onLoadStop: (_, __) => _probePage(),
+                        onConsoleMessage: (_, msg) {
+                          debugPrint('[KebiaoWebConsole] ${msg.messageLevel}: ${msg.message}');
+                        },
+                        onReceivedError: (_, req, err) {
+                          if (req.isForMainFrame == true) {
+                            debugPrint('[KebiaoWebErr] ${err.type} ${err.description} ${req.url}');
+                          }
+                        },
+                        onLoadStop: (_, url) {
+                          debugPrint('[KebiaoSync] onLoadStop: ${url?.host}${url?.path}');
+                          _probePage();
+                        },
                         onCreateWindow: (controller, action) async {
                           final target = action.request.url;
                           if (target != null &&
