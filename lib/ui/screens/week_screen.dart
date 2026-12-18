@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/app_config.dart';
 import '../../models/course.dart';
+import '../../models/exam_data.dart';
 import '../../models/timetable_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/announcement_banner.dart';
@@ -9,8 +10,11 @@ import '../widgets/tactile_tap.dart';
 
 class WeekScreen extends StatefulWidget {
   final TimetableData data;
+  final ExamSnapshot examSnapshot;
   final AppRemoteConfig config;
   final void Function(CourseItem course) onCourseTap;
+  final void Function(ExamItem exam)? onExamTap;
+  final VoidCallback? onOpenExamOverview;
   final VoidCallback onSyncTap;
   final String? hiddenFlyingCourseId;
   final AnnouncementConfig? announcement;
@@ -19,8 +23,11 @@ class WeekScreen extends StatefulWidget {
   const WeekScreen({
     super.key,
     required this.data,
+    this.examSnapshot = const ExamSnapshot.empty(),
     required this.config,
     required this.onCourseTap,
+    this.onExamTap,
+    this.onOpenExamOverview,
     required this.onSyncTap,
     this.hiddenFlyingCourseId,
     this.announcement,
@@ -111,6 +118,8 @@ class WeekScreenState extends State<WeekScreen> {
       }
     });
   }
+
+  void jumpToWeek(int week) => _jumpToWeek(week);
 
   void _jumpToWeek(int week) {
     final target = week.clamp(1, widget.data.totalWeeks);
@@ -284,67 +293,126 @@ class WeekScreenState extends State<WeekScreen> {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 2, 12, 6),
+          padding: const EdgeInsets.fromLTRB(6, 2, 10, 6),
           child: Row(
             children: [
-              IconButton(
-                icon: const Icon(Icons.chevron_left_rounded),
-                onPressed: _selectedWeek > 1
-                    ? () => _jumpToWeek(_selectedWeek - 1)
-                    : null,
-              ),
-              InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: _showWeekPicker,
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '第 $_selectedWeek 周',
-                        style: const TextStyle(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w600,
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 34, height: 36),
+                          icon: const Icon(Icons.chevron_left_rounded),
+                          onPressed: _selectedWeek > 1
+                              ? () => _jumpToWeek(_selectedWeek - 1)
+                              : null,
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      if (isCurrent)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.accentSoft(context),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '本周',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.accent(context),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: _showWeekPicker,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 4, vertical: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '第 $_selectedWeek 周',
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (isCurrent) ...[
+                                  const SizedBox(width: 5),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.accentSoft(context),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      '本周',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.accent(context),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                const Icon(Icons.arrow_drop_down_rounded,
+                                    size: 19),
+                              ],
                             ),
                           ),
                         ),
-                      const Icon(Icons.arrow_drop_down_rounded, size: 20),
-                    ],
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 34, height: 36),
+                          icon: const Icon(Icons.chevron_right_rounded),
+                          onPressed: _selectedWeek < widget.data.totalWeeks
+                              ? () => _jumpToWeek(_selectedWeek + 1)
+                              : null,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.chevron_right_rounded),
-                onPressed: _selectedWeek < widget.data.totalWeeks
-                    ? () => _jumpToWeek(_selectedWeek + 1)
-                    : null,
-              ),
-              const Spacer(),
+              if (widget.onOpenExamOverview != null)
+                Builder(
+                  builder: (context) {
+                    final thisWeekExams = widget.examSnapshot
+                        .examsInTeachingWeek(widget.data, _selectedWeek);
+                    final hasWeekExams = thisWeekExams.isNotEmpty;
+                    final label =
+                        hasWeekExams ? '考试 · ${thisWeekExams.length}' : '考试';
+                    return TextButton.icon(
+                      onPressed: widget.onOpenExamOverview,
+                      style: TextButton.styleFrom(
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        foregroundColor: hasWeekExams
+                            ? const Color(0xFFD97706)
+                            : Theme.of(context).colorScheme.primary,
+                      ),
+                      icon: const Icon(Icons.assignment_outlined, size: 15),
+                      label: Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    );
+                  },
+                ),
               if (!isCurrent)
                 TextButton(
                   onPressed: () => _jumpToWeek(_currentRealWeek),
-                  child: const Text('回本周'),
+                  style: TextButton.styleFrom(
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  ),
+                  child: const Text(
+                    '回本周',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
                 ),
             ],
           ),
@@ -372,16 +440,22 @@ class WeekScreenState extends State<WeekScreen> {
       if (c.weeks.contains(week)) return true;
       return widget.data.showNonCurrentWeekInGrid;
     }).toList();
+    final weekExams = widget.examSnapshot.examsInTeachingWeek(widget.data, week);
 
-    final hasWeekend = visibleCourses.any((c) => c.dayOfWeek >= 6);
+    final hasWeekend = visibleCourses.any((c) => c.dayOfWeek >= 6) ||
+        weekExams.any((e) => (e.dateOnly?.weekday ?? 1) >= 6);
     final dayCount = hasWeekend ? 7 : 5;
     if (week == _selectedWeek) {
       _renderedDayCount = dayCount;
     }
-    final maxPeriod = visibleCourses.fold<int>(
+    var maxPeriod = visibleCourses.fold<int>(
       10,
       (prev, c) => c.endPeriod > prev ? c.endPeriod : prev,
     );
+    for (final ex in weekExams) {
+      final endP = ex.resolvePeriodSpan(widget.config).$2;
+      if (endP > maxPeriod) maxPeriod = endP;
+    }
 
     // Group active courses by exact slot (dayOfWeek, startPeriod) so overlapping
     // courses render cleanly with a "+N" indicator instead of silently burying one.
@@ -597,6 +671,16 @@ class WeekScreenState extends State<WeekScreen> {
                                 isCurrentWeek: true,
                               ),
                             ),
+
+                            // Exam blocks mapped onto exact date & clock times
+                            ...weekExams.map(
+                              (ex) => _buildExamBubbleCard(
+                                context,
+                                exam: ex,
+                                colWidth: colWidth,
+                                maxPeriod: maxPeriod,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -728,6 +812,117 @@ class WeekScreenState extends State<WeekScreen> {
                 child: bubbleWidget,
               )
             : bubbleWidget,
+      ),
+    );
+  }
+
+  Widget _buildExamBubbleCard(
+    BuildContext context, {
+    required ExamItem exam,
+    required double colWidth,
+    required int maxPeriod,
+  }) {
+    final dow = exam.dateOnly?.weekday ?? 1;
+    final geom = exam.resolveGridVerticalGeometry(
+      widget.config,
+      _rowHeight,
+      maxPeriod: maxPeriod,
+    );
+    final top = geom.$1;
+    final height = geom.$2;
+    final left = (dow - 1) * colWidth + 2.5;
+    final width = colWidth - 5;
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor =
+        isDark ? const Color(0xFF3D2A12) : const Color(0xFFFFF1DC);
+    final fgColor =
+        isDark ? const Color(0xFFFFDFB0) : const Color(0xFF78350F);
+    const accentColor = Color(0xFFF59E0B);
+
+    return Positioned(
+      top: top,
+      left: left,
+      width: width,
+      height: height,
+      child: TactileTap(
+        pressedScale: 0.95,
+        onTap: () => widget.onExamTap?.call(exam),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: accentColor.withValues(alpha: isDark ? 0.65 : 0.72),
+              width: 1.3,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: accentColor,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: const Text(
+                        '考试',
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    if (exam.seatNo.isNotEmpty) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '座${exam.seatNo}',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: fgColor,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Text(
+                exam.courseName,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: fgColor,
+                  height: 1.2,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                exam.shortLocation,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
+                  color: fgColor.withValues(alpha: 0.82),
+                  height: 1.15,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -14,11 +14,14 @@ function makeNode(tag, attrs, innerHTML, children = []) {
       return innerHTML.replace(/<[^>]+>/g, '');
     },
     querySelectorAll(selector) {
-      const s = selector.toLowerCase();
+      const tags = selector
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
       const out = [];
       function walk(node) {
         for (const ch of node.children) {
-          if (ch.tagName.toLowerCase() === s) out.push(ch);
+          if (tags.includes(ch.tagName.toLowerCase())) out.push(ch);
           walk(ch);
         }
       }
@@ -242,4 +245,134 @@ assert.equal(result.unslottedCourses[0].name, '大学美育');
 assert.equal(result.unslottedCourses[0].courseCode, '0006210');
 assert.equal(result.unslottedCourses[0].timeLocation, '1-16周');
 
-console.log('ALL PARSER TESTS PASSED! Parsed courses:', result.courses.length, 'Unslotted:', result.unslottedCourses.length);
+// 4. Test parseExamTime & parseExamLocation
+const et1 = parser.parseExamTime('2026-07-07(19周 星期二)08:40-09:40');
+assert.deepEqual(et1, {
+  rawTime: '2026-07-07(19周 星期二)08:40-09:40',
+  date: '2026-07-07',
+  weekText: '19周',
+  weekdayText: '星期二',
+  startTime: '08:40',
+  endTime: '09:40',
+});
+
+const etFallback = parser.parseExamTime('时间另行通知');
+assert.equal(etFallback.date, '');
+assert.equal(etFallback.rawTime, '时间另行通知');
+
+const loc1 = parser.parseExamLocation('大旺校区 孵化器楼六幢 孵化器楼6-407');
+assert.deepEqual(loc1, {
+  location: '大旺校区 孵化器楼六幢 孵化器楼6-407',
+  campus: '大旺校区',
+  room: '孵化器楼6-407',
+});
+
+// 5. Test parseKingoExamDocument with real table structure + dynamic column order + empty state
+const examTable = table([
+  tr([
+    td('课程'),
+    td('学分'),
+    td('考试时间'),
+    td('考试地点'),
+    td('座位号'),
+  ]),
+  tr([
+    td('[0325366]Web前端开发技术（HTML5）'),
+    td('4.0'),
+    td('2026-07-07(19周 星期二)08:40-09:40'),
+    td('大旺校区 孵化器楼六幢 孵化器楼6-407'),
+    td('22'),
+  ]),
+  tr([
+    td('[0004133]趣味心理与幸福人生'),
+    td('2.0'),
+    td('2026-06-10(15周 星期三)14:15-15:50'),
+    td('大旺校区 教学楼 教学楼4-402'),
+    td('36'),
+  ]),
+]);
+
+const examDoc = {
+  body: { textContent: '广东工商职业技术大学考试安排表 考试轮次：2025-2026学年第二学期期末考试' },
+  querySelector() { return null; },
+  querySelectorAll(sel) {
+    if (sel.toLowerCase() === 'table') return [examTable];
+    return [];
+  },
+};
+
+const examParsed = parser.parseKingoExamDocument(examDoc, {
+  semesterCode: '20251',
+  semesterName: '2025-2026学年第二学期',
+  roundCode: '2',
+  roundName: '2025-2026学年第二学期期末考试',
+});
+assert.equal(examParsed.isEmpty, false);
+assert.equal(examParsed.exams.length, 2);
+assert.equal(examParsed.exams[0].courseCode, '0325366');
+assert.equal(examParsed.exams[0].courseName, 'Web前端开发技术（HTML5）');
+assert.equal(examParsed.exams[0].credits, '4.0');
+assert.equal(examParsed.exams[0].date, '2026-07-07');
+assert.equal(examParsed.exams[0].startTime, '08:40');
+assert.equal(examParsed.exams[0].endTime, '09:40');
+assert.equal(examParsed.exams[0].campus, '大旺校区');
+assert.equal(examParsed.exams[0].room, '孵化器楼6-407');
+assert.equal(examParsed.exams[0].seatNo, '22');
+
+// Swapped column order should still map dynamically
+const swappedExamTable = table([
+  tr([
+    td('座位号'),
+    td('考试地点'),
+    td('考试时间'),
+    td('课程'),
+  ]),
+  tr([
+    td('62'),
+    td('大旺校区 孵化器楼六幢 孵化器楼6-404'),
+    td('2026-03-22(3周 星期日)10:00-11:40'),
+    td('[1321005]高等数学A（一）'),
+  ]),
+]);
+const swappedDoc = {
+  body: { textContent: '' },
+  querySelector() { return null; },
+  querySelectorAll(sel) {
+    if (sel.toLowerCase() === 'table') return [swappedExamTable];
+    return [];
+  },
+};
+const swappedParsed = parser.parseKingoExamDocument(swappedDoc, {
+  semesterCode: '20251',
+  semesterName: '2025-2026学年第二学期',
+  roundCode: '1',
+  roundName: '2025-2026学年第二学期期初补考',
+});
+assert.equal(swappedParsed.exams.length, 1);
+assert.equal(swappedParsed.exams[0].courseName, '高等数学A（一）');
+assert.equal(swappedParsed.exams[0].seatNo, '62');
+assert.equal(swappedParsed.exams[0].date, '2026-03-22');
+
+// Empty state ("没有检索到记录!")
+const emptyExamDoc = {
+  body: { textContent: '没有检索到记录!' },
+  querySelector() { return null; },
+  querySelectorAll() { return []; },
+};
+const emptyExamParsed = parser.parseKingoExamDocument(emptyExamDoc, {
+  semesterCode: '20260',
+  semesterName: '2026-2027学年第一学期',
+  roundCode: '1',
+  roundName: '2026-2027学年第一学期期初补考',
+});
+assert.equal(emptyExamParsed.isEmpty, true);
+assert.deepEqual(emptyExamParsed.exams, []);
+
+console.log(
+  'ALL PARSER TESTS PASSED! Parsed courses:',
+  result.courses.length,
+  'Unslotted:',
+  result.unslottedCourses.length,
+  'Exams:',
+  examParsed.exams.length + swappedParsed.exams.length
+);

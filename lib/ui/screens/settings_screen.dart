@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../models/app_config.dart';
+import '../../models/exam_data.dart';
 import '../../models/timetable_state.dart';
 import '../../services/credential_service.dart';
 import '../../services/feedback_service.dart';
@@ -14,6 +16,7 @@ import 'creator_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final TimetableData data;
+  final ExamSnapshot examSnapshot;
   final AppRemoteConfig config;
   final ValueChanged<bool> onReminderToggled;
   final Future<CalendarSyncResult> Function(bool enabled)
@@ -29,12 +32,16 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback onRestoreHiddenCourses;
   final VoidCallback onCheckRemoteConfig;
   final VoidCallback onResync;
+  final VoidCallback? onSyncExams;
+  final VoidCallback? onOpenExamOverview;
+  final VoidCallback? onInjectDebugMockExams;
   final VoidCallback onReplayOnboarding;
   final VoidCallback onClearData;
 
   const SettingsScreen({
     super.key,
     required this.data,
+    this.examSnapshot = const ExamSnapshot.empty(),
     required this.config,
     required this.onReminderToggled,
     required this.onCalendarReminderToggled,
@@ -49,6 +56,9 @@ class SettingsScreen extends StatefulWidget {
     required this.onRestoreHiddenCourses,
     required this.onCheckRemoteConfig,
     required this.onResync,
+    this.onSyncExams,
+    this.onOpenExamOverview,
+    this.onInjectDebugMockExams,
     required this.onReplayOnboarding,
     required this.onClearData,
   });
@@ -566,43 +576,51 @@ class _SettingsScreenState extends State<SettingsScreen>
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
           _sectionTitle(context, '课前提醒'),
           Card(
             child: Column(
               children: [
                 SwitchListTile(
-                  title: const Text('托管到系统日历提醒（推荐）'),
+                  dense: true,
+                  title: const Text('系统日历提醒（推荐）'),
                   subtitle: Text(
                     _syncingCalendar
-                        ? '正在写入专属「GClass 课刻」系统日历...'
-                        : '写入专属系统日历，杀后台/重启必弹横幅、响铃与震动，适配流体云/实况窗',
+                        ? '正在写入「GClass 课刻」系统日历...'
+                        : '写入系统日历，杀后台/重启也能准点响铃弹窗',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   value: data.calendarReminderEnabled,
                   onChanged: _syncingCalendar ? null : _handleCalendarToggle,
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
-                  title: const Text('开启 App 本地课前通知'),
-                  subtitle: const Text('由原生系统闹钟唤醒推送，可与系统日历同时或单独开启'),
+                  dense: true,
+                  title: const Text('App 本地课前通知'),
+                  subtitle: const Text(
+                    '原生系统闹钟唤醒推送，可与日历双开',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   value: data.reminderEnabled,
                   onChanged: widget.onReminderToggled,
                 ),
                 if (data.reminderEnabled || data.calendarReminderEnabled)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
                           '提前提醒时长',
-                          style: TextStyle(fontSize: 12.5),
+                          style: TextStyle(fontSize: 12),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 6),
                         RubberSegment<int>(
                           expand: true,
-                          height: 36,
+                          height: 34,
                           fontSize: 12.5,
                           radius: 10,
                           inset: 3,
@@ -620,67 +638,79 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                 const Divider(height: 1),
                 ListTile(
+                  dense: true,
                   leading: const Icon(Icons.notifications_active_outlined),
                   title: const Text('提醒体检与测试'),
-                  subtitle: const Text('实时检测系统日历、横幅铃声、电池白名单并测试弹窗'),
+                  subtitle: const Text(
+                    '检测权限/电池白名单并发送测试提醒',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => _showReminderKeepAliveSheet(context),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           _sectionTitle(context, '校历与显示'),
           Card(
             child: Column(
               children: [
                 ListTile(
+                  dense: true,
                   leading: const Icon(Icons.calendar_month_outlined),
-                  title: const Text('当前学期'),
-                  subtitle: Text(data.semesterName),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.event_note_outlined),
-                  title: const Text('第 1 周周一日期'),
-                  subtitle: Text('${data.semesterStartMonday}（共 ${data.totalWeeks} 周）'),
+                  title: Text('校历 · 第 1 周周一 ${data.semesterStartMonday}'),
+                  subtitle: Text(
+                    '${data.semesterName} · 共 ${data.totalWeeks} 周（点击修改开学日）',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => _pickStartMonday(context),
                 ),
                 const Divider(height: 1),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 10, 12, 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.location_city_rounded, size: 19),
+                          const Icon(Icons.location_city_rounded, size: 18),
                           const SizedBox(width: 8),
                           const Text(
-                            '所属校区作息',
+                            '校区与作息',
                             style: TextStyle(
-                              fontSize: 15,
+                              fontSize: 14.5,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           const Spacer(),
-                          Text(
-                            '${config.periodOf(1)?.start ?? "08:00"} 上午 · ${config.periodOf(5)?.start ?? "14:30"} 下午',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
+                          TextButton.icon(
+                            onPressed: () => _showBellScheduleSheet(context),
+                            style: TextButton.styleFrom(
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
+                            ),
+                            icon: const Icon(Icons.edit_outlined, size: 14),
+                            label: Text(
+                              data.hasCustomBellSchedule ? '已自定义节次' : '自定义节次',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       RubberSegment<String>(
                         expand: true,
-                        height: 36,
-                        fontSize: 13,
+                        height: 34,
+                        fontSize: 12.5,
                         radius: 10,
                         inset: 3,
                         items: const [
@@ -701,54 +731,17 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.access_time_rounded),
-                  title: Row(
-                    children: [
-                      const Text('作息时间表与自定义'),
-                      if (data.hasCustomBellSchedule) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF3B82F6)
-                                .withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                          child: const Text(
-                            '已自定义',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF60A5FA),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  subtitle: Text(
-                    '${AppRemoteConfig.campusDisplayName(data.campusId)} · '
-                    '第1节 ${config.periodOf(1)?.start ?? "08:00"} 起 · '
-                    '第10节 ${config.periodOf(10)?.end ?? "21:10"} 止（点击可逐节修改）',
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => _showBellScheduleSheet(context),
-                ),
-                const Divider(height: 1),
-                ListTile(
+                  dense: true,
                   leading: const Icon(Icons.widgets_outlined),
                   title: const Text('一键添加桌面小组件'),
-                  subtitle: const Text('直接把「今日课表」或「下一节课」放到手机桌面'),
+                  subtitle: const Text('「今日课表」与「下一节课」放桌面'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => _showPinWidgetSheet(context),
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
+                  dense: true,
                   title: const Text('周课表显示非本周课程'),
-                  subtitle: const Text('在周网格中以淡灰色显示其他周次的课'),
                   value: data.showNonCurrentWeekInGrid,
                   onChanged: widget.onShowNonCurrentWeekChanged,
                 ),
@@ -756,9 +749,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                   const Divider(height: 1),
                   ...data.exemptCourseNames.map(
                     (courseName) => ListTile(
+                      dense: true,
                       leading: const Icon(Icons.hearing_disabled_rounded),
                       title: Text('免听：$courseName'),
-                      subtitle: const Text('已全周隐藏且不提醒，点右侧可恢复'),
                       trailing: TextButton(
                         onPressed: () => widget.onUnexemptCourse(courseName),
                         child: const Text('恢复'),
@@ -769,6 +762,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 if (hiddenCount > 0) ...[
                   const Divider(height: 1),
                   ListTile(
+                    dense: true,
                     leading: const Icon(Icons.restore_rounded),
                     title: Text('恢复单次隐藏的课程（$hiddenCount 条）'),
                     onTap: widget.onRestoreHiddenCourses,
@@ -777,12 +771,13 @@ class _SettingsScreenState extends State<SettingsScreen>
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          _sectionTitle(context, '数据同步与远程规则'),
+          const SizedBox(height: 14),
+          _sectionTitle(context, '同步、账号与数据'),
           Card(
             child: Column(
               children: [
                 ListTile(
+                  dense: true,
                   leading: const Icon(Icons.sync_rounded),
                   title: const Text('重新同步教务课表'),
                   subtitle: Text('上次同步：$syncedLabel'),
@@ -792,101 +787,171 @@ class _SettingsScreenState extends State<SettingsScreen>
                     widget.onResync();
                   },
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.lock_outline_rounded),
-                  title: const Text('记住学号密码（本机加密）'),
-                  subtitle: Text(
-                    _savedCredentials != null
-                        ? '已加密保存学号 ${_savedCredentials!.maskedUsername} · 过期自动填充'
-                        : '仅用 Android Keystore 加密存于本机，绝不上传',
-                  ),
-                  value: _rememberCredentials,
-                  onChanged: (val) async {
-                    await _credentialService.setRememberEnabled(val);
-                    await _loadCredentialState();
-                  },
-                ),
-                if (_savedCredentials != null) ...[
+                if (widget.onSyncExams != null ||
+                    widget.onOpenExamOverview != null) ...[
                   const Divider(height: 1),
                   ListTile(
-                    leading: const Icon(Icons.key_off_outlined),
-                    title: const Text('清除已保存的学号密码'),
-                    subtitle: Text('当前已保存：${_savedCredentials!.maskedUsername}'),
-                    onTap: () async {
-                      await _credentialService.clearCredentials();
-                      await _loadCredentialState();
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('已清除本机保存的学号与密码')),
-                        );
+                    dense: true,
+                    leading: const Icon(Icons.assignment_outlined),
+                    title: const Text('考试安排与同步'),
+                    subtitle: Text(
+                      widget.examSnapshot.hasSyncedOnce
+                          ? '已缓存 ${widget.examSnapshot.exams.length} 场考试，点击查看或刷新'
+                          : '点击查看或单独同步本学期考表',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      if (widget.onOpenExamOverview != null) {
+                        widget.onOpenExamOverview!();
+                      } else {
+                        widget.onSyncExams?.call();
                       }
                     },
                   ),
                 ],
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.cloud_done_outlined),
-                  title: const Text('检查校历与解析规则更新'),
+                  dense: true,
+                  leading: const Icon(Icons.lock_outline_rounded),
+                  title: const Text('记住学号密码（本机加密）'),
                   subtitle: Text(
-                    '当前规则版本：${config.configVersion} · 仅下发规则，不上传个人数据',
+                    _savedCredentials != null
+                        ? '已保存 ${_savedCredentials!.maskedUsername} · 仅存 Keystore'
+                        : '仅本机 Keystore 加密存储，过期自动填表',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  onTap: widget.onCheckRemoteConfig,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.auto_awesome_outlined),
-                  title: const Text('重看首次引导'),
-                  subtitle: const Text('预览 3 步磨砂引导页与课前提醒设置'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    widget.onReplayOnboarding();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(
-                    Icons.delete_outline_rounded,
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                  title: Text(
-                    '清空本机课表数据',
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
-                  ),
-                  onTap: () async {
-                    final ok = await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: const Text('清空本机课表？'),
-                        content: const Text('将删除本机保存的所有同步课程与手动课程，之后可随时重新登录同步。'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(ctx).pop(false),
-                            child: const Text('取消'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_savedCredentials != null)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6),
                           ),
-                          FilledButton(
-                            onPressed: () => Navigator.of(ctx).pop(true),
-                            child: const Text('确认清空'),
-                          ),
-                        ],
+                          onPressed: () async {
+                            await _credentialService.clearCredentials();
+                            await _loadCredentialState();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('已清除本机保存的学号与密码')),
+                              );
+                            }
+                          },
+                          child: const Text('清除',
+                              style: TextStyle(fontSize: 12.5)),
+                        ),
+                      Switch.adaptive(
+                        value: _rememberCredentials,
+                        onChanged: (val) async {
+                          await _credentialService.setRememberEnabled(val);
+                          await _loadCredentialState();
+                        },
                       ),
-                    );
-                    if (ok == true) {
-                      widget.onClearData();
-                      if (context.mounted) Navigator.of(context).pop();
-                    }
-                  },
+                    ],
+                  ),
+                ),
+                if (kDebugMode && widget.onInjectDebugMockExams != null) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.bug_report_outlined),
+                    title: const Text('载入今日/明日模拟考试（仅 Debug）'),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      widget.onInjectDebugMockExams!();
+                    },
+                  ),
+                ],
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextButton.icon(
+                          onPressed: widget.onCheckRemoteConfig,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                          ),
+                          icon: const Icon(Icons.cloud_done_outlined, size: 16),
+                          label: const Text('规则更新',
+                              style: TextStyle(fontSize: 12.5)),
+                        ),
+                      ),
+                      Expanded(
+                        child: TextButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            widget.onReplayOnboarding();
+                          },
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                          ),
+                          icon: const Icon(Icons.auto_awesome_outlined,
+                              size: 16),
+                          label: const Text('重看引导',
+                              style: TextStyle(fontSize: 12.5)),
+                        ),
+                      ),
+                      Expanded(
+                        child: TextButton.icon(
+                          onPressed: () async {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('清空本机课表与考试数据？'),
+                                content: const Text(
+                                    '将删除本机保存的所有同步课程、手动课程与考试安排，之后可随时重新登录同步。'),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.of(ctx).pop(false),
+                                    child: const Text('取消'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () =>
+                                        Navigator.of(ctx).pop(true),
+                                    child: const Text('确认清空'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (ok == true) {
+                              widget.onClearData();
+                              if (context.mounted) Navigator.of(context).pop();
+                            }
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor:
+                                Theme.of(context).colorScheme.error,
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                          ),
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 16),
+                          label: const Text('清空数据',
+                              style: TextStyle(fontSize: 12.5)),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          _sectionTitle(context, '软件更新、反馈与关于'),
+          const SizedBox(height: 14),
+          _sectionTitle(context, '更新与关于'),
           Card(
             child: Column(
               children: [
                 ListTile(
+                  dense: true,
                   leading: const Icon(Icons.system_update_rounded),
                   title: Row(
                     children: [
@@ -899,7 +964,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF22C55E).withValues(alpha: 0.16),
+                            color:
+                                const Color(0xFF22C55E).withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(99),
                           ),
                           child: Text(
@@ -916,8 +982,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                   subtitle: Text(
                     _availableUpdate != null
-                        ? '当前 v${_appInfo.versionName} · 点击立即更新至 v${_availableUpdate!.version}'
-                        : '当前版本 v${_appInfo.versionName} (${_appInfo.versionCode}) · 支持应用内直装新版',
+                        ? '当前 v${_appInfo.versionName} · 点击升级至 v${_availableUpdate!.version}'
+                        : 'v${_appInfo.versionName} (${_appInfo.versionCode}) · 规则 ${config.configVersion}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   trailing: _checkingUpdate
                       ? const SizedBox(
@@ -930,6 +998,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  dense: true,
                   leading: const Icon(Icons.feedback_outlined),
                   title: Row(
                     children: [
@@ -962,8 +1031,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                   subtitle: Text(
                     _unreadFeedbackReplies > 0
-                        ? '作者已回复你的反馈，点击进入「我的记录」查看'
-                        : '遇到闪退、适配问题或好点子？直接传给作者并接收回复',
+                        ? '作者已回复，点击进入「我的记录」查看'
+                        : '问题反馈或好点子直传作者',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () async {
@@ -977,11 +1048,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  dense: true,
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(10),
                     child: Container(
-                      width: 34,
-                      height: 34,
+                      width: 32,
+                      height: 32,
                       color: const Color(0xFF0B0E17),
                       child: Image.asset(
                         'assets/images/creator_avatar.png',
@@ -991,7 +1063,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                   title: const Text('关于制作者 · ArousX'),
-                  subtitle: const Text('只是一个校内的普通学生 · 主页与 GitHub'),
+                  subtitle: const Text('主页与 GitHub 开源仓库'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () {
                     Navigator.of(context).push(

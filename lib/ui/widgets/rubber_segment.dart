@@ -273,7 +273,7 @@ class _RubberSegmentState<T> extends State<RubberSegment<T>>
   }
 
   void _onPointerDown(Offset localPos) {
-    final x = localPos.dx - widget.inset;
+    final x = localPos.dx - widget.inset - 1.0;
     final slot = _slotAtLocalX(x);
     final onThumb =
         widget.draggable && x >= _edgeL.value - 2 && x <= _edgeR.value + 2;
@@ -295,7 +295,7 @@ class _RubberSegmentState<T> extends State<RubberSegment<T>>
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
     if (!_dragOnThumb || _innerWidth <= 0) return;
-    final x = details.localPosition.dx - widget.inset;
+    final x = details.localPosition.dx - widget.inset - 1.0;
     if (!_dragging) {
       if ((x - _dragStartX).abs() < _deadzone) return;
       _dragging = true;
@@ -342,7 +342,7 @@ class _RubberSegmentState<T> extends State<RubberSegment<T>>
     }
 
     if (tapPosition != null) {
-      final x = tapPosition.dx - widget.inset;
+      final x = tapPosition.dx - widget.inset - 1.0;
       final slot = _slotAtLocalX(x);
       if (slot != _committedIndex) {
         final from = _committedIndex;
@@ -416,8 +416,10 @@ class _RubberSegmentState<T> extends State<RubberSegment<T>>
     final activeText = widget.activeTextColor ??
         (isDark ? const Color(0xFF18181B) : const Color(0xFFFFFFFF));
 
-    final thumbRadius = math.max(0.0, widget.radius - widget.inset);
-    final innerHeight = widget.height - widget.inset * 2;
+    const double borderWidth = 1.0;
+    final thumbRadius = math.max(0.0, widget.radius - widget.inset - borderWidth);
+    final innerHeight =
+        math.max(0.0, widget.height - (widget.inset + borderWidth) * 2);
 
     final resolvedWidth = widget.expand
         ? double.infinity
@@ -431,7 +433,8 @@ class _RubberSegmentState<T> extends State<RubberSegment<T>>
           final totalW = constraints.maxWidth.isFinite
               ? constraints.maxWidth
               : widget.items.length * 58.0 + widget.inset * 2;
-          final nextInnerW = math.max(0.0, totalW - widget.inset * 2);
+          final nextInnerW =
+              math.max(0.0, totalW - (widget.inset + borderWidth) * 2);
 
           if ((nextInnerW - _innerWidth).abs() > 0.5 && nextInnerW > 0) {
             _innerWidth = nextInnerW;

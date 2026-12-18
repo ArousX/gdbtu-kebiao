@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "configVersion": "2026.12.08.1",
+  "configVersion": "2026.12.15.1",
   "school": {
     "id": "gdbtu",
     "name": "广东工商职业技术大学",
@@ -14,6 +14,8 @@
     "pcHomeMarker": "/frame/homes.action",
     "pcTimetableUrl": "https://vpn.gdbtu.edu.cn/https/77726476706e69737468656265737421f7e44b8b247e6f547c1c9ce29d51367b5c4e/student/xkjg.wdkb.jsp?menucode=S20301",
     "pcTimetableMarker": "xkjg.wdkb.jsp",
+    "pcExamUrl": "https://vpn.gdbtu.edu.cn/https/77726476706e69737468656265737421f7e44b8b247e6f547c1c9ce29d51367b5c4e/student/ksap.ksapb.html?menucode=S20403&bqflag=1",
+    "pcExamMarker": "ksap.ksapb.html",
     "allowedScriptHosts": [
       "vpn.gdbtu.edu.cn",
       "gsjwc.gdbtu.edu.cn",

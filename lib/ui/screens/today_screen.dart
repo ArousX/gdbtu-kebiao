@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../models/app_config.dart';
 import '../../models/course.dart';
+import '../../models/exam_data.dart';
 import '../../models/timetable_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/rubber_segment.dart';
@@ -9,19 +10,25 @@ import '../widgets/tactile_tap.dart';
 
 class TodayScreen extends StatefulWidget {
   final TimetableData data;
+  final ExamSnapshot examSnapshot;
   final AppRemoteConfig config;
   final VoidCallback onSyncTap;
   final VoidCallback onAddManualTap;
   final void Function(CourseItem course) onCourseTap;
+  final void Function(ExamItem exam)? onExamTap;
+  final VoidCallback? onOpenExamOverview;
   final ValueChanged<Color?>? onHeroAccentChanged;
 
   const TodayScreen({
     super.key,
     required this.data,
+    this.examSnapshot = const ExamSnapshot.empty(),
     required this.config,
     required this.onSyncTap,
     required this.onAddManualTap,
     required this.onCourseTap,
+    this.onExamTap,
+    this.onOpenExamOverview,
     this.onHeroAccentChanged,
   });
 
@@ -65,7 +72,36 @@ class _TodayScreenState extends State<TodayScreen> {
 
   DayScheduleView _resolveView() {
     if (_manualDayOffset == null) {
-      return widget.data.resolvePrimaryDay(_now, widget.config);
+      final primary = widget.data.resolvePrimaryDay(_now, widget.config);
+      if (primary.isTomorrowPreview) return primary;
+
+      // If today has no remaining classes, check if today still has unfinished exams
+      // or if tomorrow has upcoming exams to preview.
+      final today = DateTime(_now.year, _now.month, _now.day);
+      final todayCoursesDone = primary.courses.every((c) {
+        final endMin = widget.config.periodOf(c.endPeriod)?.endMinutes ?? 1320;
+        return (_now.hour * 60 + _now.minute) >= endMin;
+      });
+      if (todayCoursesDone) {
+        final todayExams = widget.examSnapshot.examsForDate(today);
+        final hasRemainingExamToday = todayExams.any((e) {
+          final st = e.statusAt(_now);
+          return st == ExamStatus.upcoming || st == ExamStatus.ongoing;
+        });
+        if (hasRemainingExamToday) return primary;
+
+        final tomorrow = today.add(const Duration(days: 1));
+        final tomorrowExams = widget.examSnapshot.examsForDate(tomorrow);
+        if (tomorrowExams.isNotEmpty) {
+          return DayScheduleView(
+            date: tomorrow,
+            weekNumber: widget.data.weekNumberForDate(tomorrow),
+            isTomorrowPreview: true,
+            courses: widget.data.coursesForDate(tomorrow),
+          );
+        }
+      }
+      return primary;
     }
     final base = DateTime(_now.year, _now.month, _now.day)
         .add(Duration(days: _manualDayOffset!));
@@ -94,6 +130,8 @@ class _TodayScreenState extends State<TodayScreen> {
     }
 
     final view = _resolveView();
+    final dayExams = widget.examSnapshot.examsForDate(view.date);
+    final upcomingExams = widget.examSnapshot.upcomingAndOngoingAt(_now);
     final scheme = Theme.of(context).colorScheme;
     final reduceMotion = MediaQuery.of(context).disableAnimations;
     final nowMin = _now.hour * 60 + _now.minute;
@@ -167,12 +205,52 @@ class _TodayScreenState extends State<TodayScreen> {
               child: child,
             ),
           ),
-          child: Column(
-            key: ValueKey('${view.date.toIso8601String()}_${view.courses.length}'),
+            child: Column(
+            key: ValueKey(
+              '${view.date.toIso8601String()}_${view.courses.length}_${dayExams.length}',
+            ),
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildHeroCard(context, view, nowMin),
+              _buildHeroCard(context, view, dayExams, nowMin),
               const SizedBox(height: 18),
+              if (dayExams.isNotEmpty) ...[
+                Row(
+                  children: [
+                    Text(
+                      showingTomorrow
+                          ? '明天共 ${dayExams.length} 场考试'
+                          : '今天共 ${dayExams.length} 场考试',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFD97706),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (widget.onOpenExamOverview != null)
+                      GestureDetector(
+                        onTap: widget.onOpenExamOverview,
+                        child: Text(
+                          '全部考表 ›',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ...dayExams.map(
+                  (ex) => _buildExamTimelineCard(
+                    context,
+                    ex,
+                    isTomorrow: showingTomorrow,
+                  ),
+                ),
+                if (view.courses.isNotEmpty) const SizedBox(height: 10),
+              ],
               if (view.courses.isNotEmpty) ...[
                 Row(
                   children: [
@@ -214,6 +292,14 @@ class _TodayScreenState extends State<TodayScreen> {
           ),
         ),
 
+        if (upcomingExams.isNotEmpty && dayExams.isEmpty) ...[
+          const SizedBox(height: 14),
+          _buildUpcomingExamBanner(context, upcomingExams),
+        ] else if (widget.onOpenExamOverview != null && dayExams.isEmpty) ...[
+          const SizedBox(height: 14),
+          _buildExamEntryTile(context),
+        ],
+
         if (widget.data.unslottedCourses.isNotEmpty) ...[
           const SizedBox(height: 14),
           _buildUnslottedSection(context),
@@ -225,11 +311,69 @@ class _TodayScreenState extends State<TodayScreen> {
   Widget _buildHeroCard(
     BuildContext context,
     DayScheduleView view,
+    List<ExamItem> dayExams,
     int nowMin,
   ) {
     final scheme = Theme.of(context).colorScheme;
 
-    if (view.courses.isEmpty) {
+    // Check whether an exam on this day should take the Hero focus
+    ExamItem? focusExam;
+    var examOngoing = false;
+    for (final ex in dayExams) {
+      final st = ex.statusAt(_now);
+      if (st == ExamStatus.ongoing) {
+        focusExam = ex;
+        examOngoing = true;
+        break;
+      }
+      if (st == ExamStatus.upcoming && focusExam == null) {
+        focusExam = ex;
+      }
+    }
+
+    CourseItem? focusCourse;
+    var courseOngoing = false;
+    if (view.courses.isNotEmpty) {
+      if (view.isTomorrowPreview) {
+        focusCourse = view.courses.first;
+      } else {
+        for (final c in view.courses) {
+          final sMin = widget.config.periodOf(c.startPeriod)?.startMinutes ?? 480;
+          final eMin = widget.config.periodOf(c.endPeriod)?.endMinutes ?? 580;
+          if (nowMin >= sMin && nowMin < eMin) {
+            focusCourse = c;
+            courseOngoing = true;
+            break;
+          }
+          if (nowMin < sMin) {
+            focusCourse = c;
+            break;
+          }
+        }
+      }
+    }
+
+    final shouldShowExamHero = focusExam != null &&
+        (examOngoing ||
+            focusCourse == null ||
+            (!courseOngoing &&
+                (focusExam.startMinutes ?? 1440) <=
+                    (widget.config
+                            .periodOf(focusCourse.startPeriod)
+                            ?.startMinutes ??
+                        1440)));
+
+    if (shouldShowExamHero) {
+      return _buildExamHeroCard(
+        context,
+        focusExam,
+        isTomorrow: view.isTomorrowPreview,
+        isOngoing: examOngoing,
+        nowMin: nowMin,
+      );
+    }
+
+    if (view.courses.isEmpty && dayExams.isEmpty) {
       _syncHeroAccent(null);
       return Container(
         padding: const EdgeInsets.all(20),
@@ -287,32 +431,63 @@ class _TodayScreenState extends State<TodayScreen> {
       );
     }
 
-    CourseItem? focusCourse;
-    var isOngoing = false;
-    var allFinishedToday = false;
-
-    if (view.isTomorrowPreview) {
-      focusCourse = view.courses.first;
-    } else {
-      for (final c in view.courses) {
-        final sMin = widget.config.periodOf(c.startPeriod)?.startMinutes ?? 480;
-        final eMin = widget.config.periodOf(c.endPeriod)?.endMinutes ?? 580;
-        if (nowMin >= sMin && nowMin < eMin) {
-          focusCourse = c;
-          isOngoing = true;
-          break;
-        }
-        if (nowMin < sMin) {
-          focusCourse = c;
-          break;
-        }
-      }
-      if (focusCourse == null) {
-        allFinishedToday = true;
-      }
-    }
+    var isOngoing = courseOngoing;
+    final allFinishedToday = !view.isTomorrowPreview &&
+        view.courses.isNotEmpty &&
+        focusCourse == null;
 
     if (allFinishedToday) {
+      final allExamsFinished = dayExams.isEmpty ||
+          dayExams.every((e) => e.statusAt(_now) == ExamStatus.finished);
+      if (!allExamsFinished && dayExams.isNotEmpty) {
+        return _buildExamHeroCard(
+          context,
+          dayExams.first,
+          isTomorrow: view.isTomorrowPreview,
+          isOngoing: false,
+          nowMin: nowMin,
+        );
+      }
+      _syncHeroAccent(null);
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.check_circle_outline_rounded,
+              color: scheme.primary,
+              size: 30,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    dayExams.isNotEmpty ? '今日课程与考试已全部结束' : '今日课程已全部结束',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  const Text(
+                    '右上角可切到「明天」提前查看明日安排',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (focusCourse == null) {
       _syncHeroAccent(null);
       return Container(
         padding: const EdgeInsets.all(20),
@@ -333,12 +508,12 @@ class _TodayScreenState extends State<TodayScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '今日课程已全部结束',
+                    '今日考试已结束',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                   SizedBox(height: 3),
                   Text(
-                    '右上角可切到「明天」提前查看早课',
+                    '祝你顺利通过，可点下方查看全部考表',
                     style: TextStyle(fontSize: 13),
                   ),
                 ],
@@ -349,7 +524,7 @@ class _TodayScreenState extends State<TodayScreen> {
       );
     }
 
-    final c = focusCourse!;
+    final c = focusCourse;
     final startBell = widget.config.periodOf(c.startPeriod);
     final endBell = widget.config.periodOf(c.endPeriod);
     final sMin = startBell?.startMinutes ?? 480;
@@ -684,6 +859,450 @@ class _TodayScreenState extends State<TodayScreen> {
     );
 
     return RepaintBoundary(child: card);
+  }
+
+  Widget _buildExamHeroCard(
+    BuildContext context,
+    ExamItem exam, {
+    required bool isTomorrow,
+    required bool isOngoing,
+    required int nowMin,
+  }) {
+    const amberAccent = Color(0xFFF59E0B);
+    _syncHeroAccent(amberAccent);
+
+    final sMin = exam.startMinutes;
+    final eMin = exam.endMinutes;
+    final badgeText = isTomorrow
+        ? '明日考试 · ${exam.startTime}'
+        : isOngoing
+            ? '正在考试${eMin != null ? ' · 还剩 ${eMin - nowMin} 分钟结束' : ''}'
+            : '下一场考试 · ${sMin != null ? _formatCountdown(sMin - nowMin) : exam.countdownLabelAt(_now)}';
+
+    final progress = isOngoing && sMin != null && eMin != null && eMin > sMin
+        ? ((nowMin - sMin) / (eMin - sMin)).clamp(0.0, 1.0)
+        : null;
+
+    return TactileTap(
+      onTap: () => widget.onExamTap?.call(exam),
+      pressedScale: 0.982,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 360),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [
+              Color(0xFF6B3C09),
+              Color(0xFFB45309),
+              Color(0xFFD97706),
+            ],
+            stops: [0.0, 0.52, 1.0],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.16),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: amberAccent.withValues(alpha: 0.28),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badgeText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                if (exam.seatNo.isNotEmpty)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '座位 ${exam.seatNo}',
+                      style: const TextStyle(
+                        color: Color(0xFF92400E),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              exam.courseName,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                height: 1.2,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(
+                  Icons.location_on_rounded,
+                  size: 16,
+                  color: Colors.white70,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    exam.location.isEmpty ? '考场待定' : exam.location,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(
+                  Icons.schedule_rounded,
+                  size: 15,
+                  color: Colors.white70,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  '${exam.timeRangeText} · ${exam.roundBadgeText}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+              ],
+            ),
+            if (progress != null) ...[
+              const SizedBox(height: 14),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: progress),
+                  duration: const Duration(milliseconds: 350),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, val, __) => LinearProgressIndicator(
+                    value: val,
+                    minHeight: 5,
+                    backgroundColor: Colors.white24,
+                    valueColor:
+                        const AlwaysStoppedAnimation<Color>(Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExamTimelineCard(
+    BuildContext context,
+    ExamItem exam, {
+    required bool isTomorrow,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    const amber = Color(0xFFF59E0B);
+    final status = exam.statusAt(_now);
+    final isPast = !isTomorrow && status == ExamStatus.finished;
+    final isOngoing = !isTomorrow && status == ExamStatus.ongoing;
+
+    return Opacity(
+      opacity: isPast ? 0.56 : 1.0,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: TactileTap(
+          pressedScale: 0.978,
+          onTap: () => widget.onExamTap?.call(exam),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardTheme.color,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isOngoing
+                    ? amber
+                    : amber.withValues(alpha: isDark ? 0.35 : 0.32),
+                width: isOngoing ? 1.6 : 1.1,
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 54,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          exam.startTime.isNotEmpty ? exam.startTime : '--:--',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          exam.endTime.isNotEmpty ? exam.endTime : '--:--',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xFF3D2A12)
+                                : const Color(0xFFFFF1DC),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '考试',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? const Color(0xFFFFDFB0)
+                                  : const Color(0xFF8A4B08),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: 4,
+                    height: 58,
+                    margin: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: amber,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                exam.courseName,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (exam.seatNo.isNotEmpty)
+                              _badge(
+                                '座位 ${exam.seatNo}',
+                                scheme.primaryContainer,
+                                scheme.onPrimaryContainer,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.location_on_outlined,
+                              size: 14,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                exam.location.isEmpty ? '考场待定' : exam.location,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          exam.roundBadgeText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant
+                                .withValues(alpha: 0.85),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUpcomingExamBanner(
+    BuildContext context,
+    List<ExamItem> upcomingExams,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const amber = Color(0xFFF59E0B);
+    final nearest = upcomingExams.first;
+
+    return TactileTap(
+      pressedScale: 0.985,
+      onTap: () => widget.onOpenExamOverview?.call(),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardTheme.color,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: amber.withValues(alpha: isDark ? 0.35 : 0.36),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: amber.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.assignment_outlined,
+                color: amber,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '近期考试 · ${nearest.countdownLabelAt(_now)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: isDark
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFFB45309),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '共 ${upcomingExams.length} 场',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${nearest.courseName}${nearest.seatNo.isNotEmpty ? ' · 座位 ${nearest.seatNo}' : ''}',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (nearest.shortLocation.isNotEmpty)
+                    Text(
+                      '${nearest.date} ${nearest.timeRangeText} · ${nearest.shortLocation}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExamEntryTile(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasSynced = widget.examSnapshot.hasSyncedOnce;
+    final total = widget.examSnapshot.exams.length;
+
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          Icons.assignment_outlined,
+          color: scheme.primary,
+        ),
+        title: const Text(
+          '考试安排',
+          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          hasSynced
+              ? (total > 0
+                  ? '暂无近期未考科目，可查看往期 $total 场考试记录'
+                  : '本学期暂未公布考表，点此可刷新或查历史记录')
+              : '点此一键查询各学期考试时间、考场与座位号',
+          style: const TextStyle(fontSize: 12.5),
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: widget.onOpenExamOverview,
+      ),
+    );
   }
 
   Widget _badge(String text, Color bg, Color fg) {

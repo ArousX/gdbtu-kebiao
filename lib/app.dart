@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'models/app_config.dart';
 import 'models/course.dart';
+import 'models/exam_data.dart';
 import 'models/timetable_state.dart';
 import 'services/config_service.dart';
 import 'services/credential_service.dart';
@@ -23,6 +25,7 @@ class AppController extends ChangeNotifier {
   bool _isReady = false;
   late AppRemoteConfig _config;
   late TimetableData _data;
+  ExamSnapshot _examSnapshot = const ExamSnapshot.empty();
   Set<String> _dismissedAnnouncementIds = const {};
 
   bool get isReady => _isReady;
@@ -33,6 +36,7 @@ class AppController extends ChangeNotifier {
         )
       : _config;
   TimetableData get data => _data;
+  ExamSnapshot get examSnapshot => _examSnapshot;
 
   AnnouncementConfig? get activeAnnouncement {
     if (!_isReady) return null;
@@ -53,6 +57,7 @@ class AppController extends ChangeNotifier {
   Future<void> initialize() async {
     _config = await _configService.loadInitialConfig();
     final loaded = await _storageService.loadTimetable(_config);
+    _examSnapshot = await _storageService.loadExamSnapshot();
     _dismissedAnnouncementIds =
         await _storageService.loadDismissedAnnouncementIds();
     // Ensure existing cached courses also have collision-free distinct colors by name
@@ -91,40 +96,56 @@ class AppController extends ChangeNotifier {
     return true;
   }
 
-  Future<SmartMergeResult> applySyncPayload(SyncPayload payload) async {
-    final mergeResult = MergeService.smartMerge(
-      existing: _data.courses,
-      incomingSynced: payload.courses,
-      exemptCourseNames: _data.exemptCourseNames,
-    );
+  Future<SmartMergeResult?> applySyncPayload(SyncPayload payload) async {
+    SmartMergeResult? mergeResult;
 
-    // Collect any newly auto-exempted courses from the school system
-    final nextExempt = {..._data.exemptCourseNames};
-    for (final c in payload.courses) {
-      if (c.isHidden) {
-        nextExempt.add(c.name);
+    if (payload.hasTimetablePayload) {
+      mergeResult = MergeService.smartMerge(
+        existing: _data.courses,
+        incomingSynced: payload.courses,
+        exemptCourseNames: _data.exemptCourseNames,
+      );
+
+      // Collect any newly auto-exempted courses from the school system
+      final nextExempt = {..._data.exemptCourseNames};
+      for (final c in payload.courses) {
+        if (c.isHidden) {
+          nextExempt.add(c.name);
+        }
       }
+
+      _data = _data.copyWith(
+        semesterName: payload.semesterName ?? _data.semesterName,
+        semesterStartMonday:
+            payload.semesterStartMonday ?? _data.semesterStartMonday,
+        totalWeeks: payload.totalWeeks ?? _data.totalWeeks,
+        lastSyncedAt: DateTime.now(),
+        courses: mergeResult.mergedCourses,
+        unslottedCourses: payload.unslottedCourses,
+        exemptCourseNames: nextExempt.toList()..sort(),
+        hasCompletedOnboarding: true,
+      );
+
+      await _storageService.saveTimetable(_data);
     }
 
-    _data = _data.copyWith(
-      semesterName: payload.semesterName ?? _data.semesterName,
-      semesterStartMonday:
-          payload.semesterStartMonday ?? _data.semesterStartMonday,
-      totalWeeks: payload.totalWeeks ?? _data.totalWeeks,
-      lastSyncedAt: DateTime.now(),
-      courses: mergeResult.mergedCourses,
-      unslottedCourses: payload.unslottedCourses,
-      exemptCourseNames: nextExempt.toList()..sort(),
-      hasCompletedOnboarding: true,
-    );
+    if (payload.hasExamPayload) {
+      _examSnapshot = ExamSnapshot(
+        syncedAt: DateTime.now(),
+        exams: payload.exams ?? const [],
+        semesters: payload.examSemesters ?? const [],
+      );
+      await _storageService.saveExamSnapshot(_examSnapshot);
+    }
 
-    await _storageService.saveTimetable(_data);
     notifyListeners();
 
-    if (_data.reminderEnabled) {
-      await _notificationService.requestPermission();
+    if (payload.hasTimetablePayload) {
+      if (_data.reminderEnabled) {
+        await _notificationService.requestPermission();
+      }
+      await _syncSideEffects();
     }
-    await _syncSideEffects();
     return mergeResult;
   }
 
@@ -307,10 +328,111 @@ class AppController extends ChangeNotifier {
     await _syncSideEffects();
   }
 
+  Future<void> injectDebugMockExams() async {
+    if (!kDebugMode) return;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final nowMin = now.hour * 60 + now.minute;
+
+    String fmtDate(DateTime d) => ExamSnapshot.formatDateKey(d);
+    String fmtTime(int totalMin) {
+      final clamped = totalMin.clamp(0, 23 * 60 + 59);
+      final h = (clamped ~/ 60).toString().padLeft(2, '0');
+      final m = (clamped % 60).toString().padLeft(2, '0');
+      return '$h:$m';
+    }
+
+    // 1. Today's exam (upcoming in ~20m if before 22:20, else ongoing right now)
+    final todayStartMin = nowMin <= 22 * 60 + 20
+        ? nowMin + 20
+        : (nowMin - 15).clamp(0, 23 * 60);
+    final todayEndMin = (todayStartMin + 90).clamp(todayStartMin + 30, 23 * 60 + 55);
+
+    // 2. Tomorrow morning
+    final tomorrow = today.add(const Duration(days: 1));
+    // 3. Three days later afternoon
+    final later = today.add(const Duration(days: 3));
+
+    final mockExams = [
+      ExamItem(
+        id: 'debug|today',
+        semesterCode: '20260',
+        semesterName: _data.semesterName,
+        roundCode: '2',
+        roundName: '${_data.semesterName}期末考试（Debug模拟）',
+        courseCode: '0322001',
+        courseName: '计算机组成原理（模拟）',
+        credits: '3.0',
+        rawTime:
+            '${fmtDate(today)}(第${_data.clampedWeekForDate(today)}周)${fmtTime(todayStartMin)}-${fmtTime(todayEndMin)}',
+        date: fmtDate(today),
+        weekText: '${_data.clampedWeekForDate(today)}周',
+        startTime: fmtTime(todayStartMin),
+        endTime: fmtTime(todayEndMin),
+        location: '大旺校区 教学楼 教学楼4-402',
+        campus: '大旺校区',
+        room: '教学楼4-402',
+        seatNo: '21',
+      ),
+      ExamItem(
+        id: 'debug|tomorrow',
+        semesterCode: '20260',
+        semesterName: _data.semesterName,
+        roundCode: '2',
+        roundName: '${_data.semesterName}期末考试（Debug模拟）',
+        courseCode: '0325366',
+        courseName: 'Web前端开发技术（模拟）',
+        credits: '4.0',
+        rawTime:
+            '${fmtDate(tomorrow)}(第${_data.clampedWeekForDate(tomorrow)}周)08:40-09:40',
+        date: fmtDate(tomorrow),
+        weekText: '${_data.clampedWeekForDate(tomorrow)}周',
+        startTime: '08:40',
+        endTime: '09:40',
+        location: '大旺校区 孵化器楼六幢 孵化器楼6-407',
+        campus: '大旺校区',
+        room: '孵化器楼6-407',
+        seatNo: '22',
+      ),
+      ExamItem(
+        id: 'debug|later',
+        semesterCode: '20260',
+        semesterName: _data.semesterName,
+        roundCode: '2',
+        roundName: '${_data.semesterName}期末考试（Debug模拟）',
+        courseCode: '0004133',
+        courseName: '趣味心理与幸福人生（模拟）',
+        credits: '2.0',
+        rawTime:
+            '${fmtDate(later)}(第${_data.clampedWeekForDate(later)}周)14:15-15:50',
+        date: fmtDate(later),
+        weekText: '${_data.clampedWeekForDate(later)}周',
+        startTime: '14:15',
+        endTime: '15:50',
+        location: '大旺校区 教学楼 教学楼4-402',
+        campus: '大旺校区',
+        room: '教学楼4-402',
+        seatNo: '36',
+      ),
+    ];
+
+    _examSnapshot = ExamSnapshot(
+      syncedAt: now,
+      exams: mockExams,
+      semesters: [
+        ExamSemesterOption(code: '20260', name: _data.semesterName),
+      ],
+    );
+    await _storageService.saveExamSnapshot(_examSnapshot);
+    notifyListeners();
+  }
+
   Future<void> clearAllData() async {
     await _storageService.clearTimetable();
+    await _storageService.clearExamSnapshot();
     await _credentialService.clearCredentials();
     _data = TimetableData.empty(_config);
+    _examSnapshot = const ExamSnapshot.empty();
     notifyListeners();
     await _syncSideEffects();
   }

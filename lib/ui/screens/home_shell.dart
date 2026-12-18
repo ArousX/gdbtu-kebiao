@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/app_config.dart';
 import '../../models/course.dart';
+import '../../models/exam_data.dart';
 import '../widgets/aurora_background.dart';
 import '../widgets/course_detail_sheet.dart';
 import '../widgets/course_editor_sheet.dart';
 import '../widgets/course_fly_overlay.dart';
+import '../widgets/exam_sheets.dart';
 import 'onboarding_screen.dart';
 import 'settings_screen.dart';
 import 'today_screen.dart';
@@ -50,10 +52,16 @@ class _HomeShellState extends State<HomeShell> {
       );
       if (!mounted || !result.startSyncImmediately) return;
     }
-    await _openSync(isRefresh: widget.controller.data.hasAnyCourses);
+    await _openSync(
+      isRefresh: widget.controller.data.hasAnyCourses,
+      syncMode: SyncMode.timetableOnly,
+    );
   }
 
-  Future<void> _openSync({required bool isRefresh}) async {
+  Future<void> _openSync({
+    required bool isRefresh,
+    SyncMode syncMode = SyncMode.timetableOnly,
+  }) async {
     final parserScript = await widget.controller.getParserScript();
     if (!mounted) return;
 
@@ -63,6 +71,7 @@ class _HomeShellState extends State<HomeShell> {
           config: widget.controller.config,
           parserScript: parserScript,
           isRefreshMode: isRefresh,
+          syncMode: syncMode,
         ),
       ),
     );
@@ -71,19 +80,29 @@ class _HomeShellState extends State<HomeShell> {
     final mergeResult = await widget.controller.applySyncPayload(payload);
     if (!mounted) return;
 
-    final parts = <String>['同步完成：${mergeResult.syncedCount} 条排课'];
-    if (mergeResult.preservedManualCount > 0) {
-      parts.add('已保留 ${mergeResult.preservedManualCount} 门手动课');
-    }
-    if (mergeResult.preservedEditedCount > 0) {
-      parts.add('保留 ${mergeResult.preservedEditedCount} 处微调');
+    final parts = <String>[];
+    if (mergeResult != null) {
+      parts.add('同步完成：${mergeResult.syncedCount} 条排课');
+      if (mergeResult.preservedManualCount > 0) {
+        parts.add('已保留 ${mergeResult.preservedManualCount} 门手动课');
+      }
+      if (mergeResult.preservedEditedCount > 0) {
+        parts.add('保留 ${mergeResult.preservedEditedCount} 处微调');
+      }
+      if (payload.hasExamPayload) {
+        parts.add('${payload.exams?.length ?? 0} 场考试');
+      }
+    } else if (payload.hasExamPayload) {
+      parts.add('考试安排已更新：共 ${payload.exams?.length ?? 0} 场');
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(parts.join('，'))),
-    );
+    if (parts.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(parts.join('，'))),
+      );
+    }
 
-    if (mergeResult.conflicts.isNotEmpty) {
+    if (mergeResult != null && mergeResult.conflicts.isNotEmpty) {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -213,6 +232,42 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _jumpToExamWeek(int week) {
+    setState(() => _tabIndex = 1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _weekKey.currentState?.jumpToWeek(week);
+      }
+    });
+  }
+
+  void _openExamDetail(ExamItem exam) {
+    final d = exam.dateOnly;
+    final weekInTerm =
+        d != null ? widget.controller.data.weekNumberForDate(d) : null;
+    final canJump = weekInTerm != null &&
+        weekInTerm >= 1 &&
+        weekInTerm <= widget.controller.data.totalWeeks;
+    showExamDetailSheet(
+      context,
+      exam,
+      onJumpToWeek: canJump ? () => _jumpToExamWeek(weekInTerm) : null,
+    );
+  }
+
+  void _openExamOverview() {
+    showExamOverviewSheet(
+      context,
+      snapshot: widget.controller.examSnapshot,
+      timetable: widget.controller.data,
+      onSyncExamsTap: () => _openSync(
+        isRefresh: widget.controller.data.hasAnyCourses,
+        syncMode: SyncMode.examOnly,
+      ),
+      onJumpToWeek: _jumpToExamWeek,
+    );
+  }
+
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -220,6 +275,7 @@ class _HomeShellState extends State<HomeShell> {
           listenable: widget.controller,
           builder: (_, __) => SettingsScreen(
             data: widget.controller.data,
+            examSnapshot: widget.controller.examSnapshot,
             config: widget.controller.config,
             onReminderToggled: (v) =>
                 widget.controller.updateReminderSettings(enabled: v),
@@ -291,7 +347,21 @@ class _HomeShellState extends State<HomeShell> {
                 );
               }
             },
-            onResync: () => _openSync(isRefresh: true),
+            onResync: () =>
+                _openSync(isRefresh: true, syncMode: SyncMode.timetableOnly),
+            onSyncExams: () =>
+                _openSync(isRefresh: true, syncMode: SyncMode.examOnly),
+            onOpenExamOverview: _openExamOverview,
+            onInjectDebugMockExams: () async {
+              await widget.controller.injectDebugMockExams();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('已载入 3 场模拟考试（今天 / 明天 / 3天后），可返回今日与周课表查看'),
+                  ),
+                );
+              }
+            },
             onReplayOnboarding: () => _openSyncWithOnboarding(forceModal: true),
             onClearData: () => widget.controller.clearAllData(),
           ),
@@ -371,10 +441,13 @@ class _HomeShellState extends State<HomeShell> {
                     child: TodayScreen(
                       key: const ValueKey('tab_today'),
                       data: data,
+                      examSnapshot: widget.controller.examSnapshot,
                       config: config,
                       onSyncTap: () => _openSyncWithOnboarding(),
                       onAddManualTap: _openAddCourse,
                       onCourseTap: _openCourseDetail,
+                      onExamTap: _openExamDetail,
+                      onOpenExamOverview: _openExamOverview,
                       onHeroAccentChanged: (accent) {
                         if (_heroAccentColor != accent) {
                           setState(() => _heroAccentColor = accent);
@@ -386,11 +459,14 @@ class _HomeShellState extends State<HomeShell> {
                     child: WeekScreen(
                       key: _weekKey,
                       data: data,
+                      examSnapshot: widget.controller.examSnapshot,
                       config: config,
                       announcement: widget.controller.activeAnnouncement,
                       onDismissAnnouncement:
                           widget.controller.dismissAnnouncement,
                       onCourseTap: _openCourseDetail,
+                      onExamTap: _openExamDetail,
+                      onOpenExamOverview: _openExamOverview,
                       onSyncTap: () => _openSyncWithOnboarding(),
                       hiddenFlyingCourseId: _flyingCourseId,
                     ),

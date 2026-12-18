@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gdbtu_kebiao/models/app_config.dart';
 import 'package:gdbtu_kebiao/models/course.dart';
+import 'package:gdbtu_kebiao/models/exam_data.dart';
 import 'package:gdbtu_kebiao/models/timetable_state.dart';
 import 'package:gdbtu_kebiao/services/merge_service.dart';
 
@@ -299,6 +300,82 @@ void main() {
       );
       expect(custom.periodOf(1)?.start, '08:20');
       expect(custom.periodOf(1)?.end, '09:05');
+    });
+  });
+
+  group('ExamItem & ExamSnapshot', () {
+    test('maps exam clock times onto teaching week & bell grid periods accurately', () {
+      final config = _sampleConfig();
+      final exam = ExamItem.fromJson({
+        'semesterCode': '20260',
+        'semesterName': '2026-2027学年第一学期',
+        'roundCode': '2',
+        'roundName': '2026-2027学年第一学期期末考试',
+        'courseCode': '0322001',
+        'courseName': '计算机组成原理',
+        'credits': '3.0',
+        'rawTime': '2027-01-05(19周 星期二)10:00-11:40',
+        'date': '2027-01-05',
+        'weekText': '19周',
+        'weekdayText': '星期二',
+        'startTime': '10:00',
+        'endTime': '11:40',
+        'location': '大旺校区 教学楼 教学楼4-402',
+        'campus': '大旺校区',
+        'room': '教学楼4-402',
+        'seatNo': '21',
+      });
+
+      const timetable = TimetableData(
+        semesterName: '2026-2027学年第一学期',
+        semesterStartMonday: '2026-08-31',
+        totalWeeks: 20,
+        courses: [],
+      );
+
+      final snapshot = ExamSnapshot(
+        syncedAt: DateTime(2026, 12, 15, 22, 0),
+        exams: [exam],
+        semesters: const [
+          ExamSemesterOption(code: '20260', name: '2026-2027学年第一学期'),
+        ],
+      );
+
+      // 2027-01-05 is Tuesday of Week 19 relative to 2026-08-31
+      expect(snapshot.examsInTeachingWeek(timetable, 19).length, 1);
+      expect(snapshot.examsInTeachingWeek(timetable, 18), isEmpty);
+      expect(snapshot.examsForDate(DateTime(2027, 1, 5)).length, 1);
+
+      // 10:00-11:40 matches periods 3..4 in Xinghu schedule
+      expect(exam.resolvePeriodSpan(config), (3, 4));
+      final geom = exam.resolveGridVerticalGeometry(config, 60.0);
+      expect(geom.$1, closeTo(122.0, 0.5));
+      expect(geom.$2, closeTo(116.0, 0.5));
+
+      // Status & countdown labels
+      expect(exam.statusAt(DateTime(2027, 1, 5, 9, 30)), ExamStatus.upcoming);
+      expect(exam.countdownLabelAt(DateTime(2027, 1, 5, 9, 30)), '30 分钟后');
+      expect(exam.statusAt(DateTime(2027, 1, 5, 10, 30)), ExamStatus.ongoing);
+      expect(exam.countdownLabelAt(DateTime(2027, 1, 5, 10, 30)), '进行中');
+      expect(exam.statusAt(DateTime(2027, 1, 5, 12, 0)), ExamStatus.finished);
+      expect(exam.countdownLabelAt(DateTime(2027, 1, 5, 12, 0)), '已结束');
+
+      // JSON round-trip
+      final restored = ExamSnapshot.fromJson(snapshot.toJson());
+      expect(restored.exams.length, 1);
+      expect(restored.exams.first.seatNo, '21');
+      expect(restored.semesters.first.code, '20260');
+    });
+
+    test('derives effectivePcExamUrl from pcOriginPrefix when omitted in legacy config', () {
+      final urls = SchoolUrls.fromJson({
+        'pcOriginPrefix': 'https://vpn.gdbtu.edu.cn/https/demo',
+      });
+      expect(
+        urls.effectivePcExamUrl,
+        'https://vpn.gdbtu.edu.cn/https/demo/student/ksap.ksapb.html?menucode=S20403&bqflag=1',
+      );
+      expect(urls.pcExamMarker, 'ksap.ksapb.html');
     });
   });
 }

@@ -107,4 +107,39 @@ void main() {
       expect(empty.isActiveAt(DateTime.now()), isFalse);
     });
   });
+
+  group('ConfigService.shouldUseRemoteParser', () {
+    const bundled = "/* Version: 2026.12.15.1 */ window.__GDBTU_PARSER__ = { version: '2026.12.15.1', parseKingoExamDocument };";
+
+    test('rejects stale remote parser missing exam support or with older version', () {
+      const staleOld = "/* Version: 2026.12.10.2 */ window.__GDBTU_PARSER__ = { version: '2026.12.10.2' };";
+      const olderWithExam = "/* Version: 2026.12.14.1 */ window.__GDBTU_PARSER__ = { version: '2026.12.14.1', parseKingoExamDocument };";
+
+      expect(
+        ConfigService.shouldUseRemoteParser(
+          remoteScript: staleOld,
+          bundledScript: bundled,
+        ),
+        isFalse,
+      );
+      expect(
+        ConfigService.shouldUseRemoteParser(
+          remoteScript: olderWithExam,
+          bundledScript: bundled,
+        ),
+        isFalse,
+      );
+    });
+
+    test('accepts remote parser when version >= bundled and exam capable', () {
+      const newerRemote = "/* Version: 2026.12.20.1 */ window.__GDBTU_PARSER__ = { version: '2026.12.20.1', parseKingoExamDocument };";
+      expect(
+        ConfigService.shouldUseRemoteParser(
+          remoteScript: newerRemote,
+          bundledScript: bundled,
+        ),
+        isTrue,
+      );
+    });
+  });
 }

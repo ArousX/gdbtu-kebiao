@@ -147,8 +147,13 @@ function patchAndroidManifest() {
 
   let xml = fs.readFileSync(manifestPath, 'utf8');
 
-  // App display name
+  // App display name & disallow ADB/cloud backup of local preferences
   xml = xml.replace(/android:label="[^"]*"/, 'android:label="GClass 课刻"');
+  if (!xml.includes('android:allowBackup=')) {
+    xml = xml.replace('<application', '<application\n        android:allowBackup="false"');
+  } else {
+    xml = xml.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"');
+  }
 
   // Permissions before <application
   const perms = [

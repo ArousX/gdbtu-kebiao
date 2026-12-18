@@ -94,6 +94,8 @@ class SchoolUrls {
   final String pcHomeMarker;
   final String pcTimetableUrl;
   final String pcTimetableMarker;
+  final String pcExamUrl;
+  final String pcExamMarker;
   final List<String> allowedScriptHosts;
   final String parserScriptUrl;
 
@@ -105,9 +107,18 @@ class SchoolUrls {
     required this.pcHomeMarker,
     required this.pcTimetableUrl,
     required this.pcTimetableMarker,
+    this.pcExamUrl = '',
+    this.pcExamMarker = 'ksap.ksapb.html',
     required this.allowedScriptHosts,
     required this.parserScriptUrl,
   });
+
+  String get effectivePcExamUrl {
+    if (pcExamUrl.trim().isNotEmpty) return pcExamUrl.trim();
+    final prefix = pcOriginPrefix.trim().replaceAll(RegExp(r'/+$'), '');
+    if (prefix.isEmpty) return '';
+    return '$prefix/student/ksap.ksapb.html?menucode=S20403&bqflag=1';
+  }
 
   factory SchoolUrls.fromJson(Map<String, dynamic> json) {
     return SchoolUrls(
@@ -118,6 +129,8 @@ class SchoolUrls {
       pcHomeMarker: json['pcHomeMarker'] as String? ?? '/frame/homes.action',
       pcTimetableUrl: json['pcTimetableUrl'] as String? ?? '',
       pcTimetableMarker: json['pcTimetableMarker'] as String? ?? 'xkjg.wdkb.jsp',
+      pcExamUrl: json['pcExamUrl'] as String? ?? '',
+      pcExamMarker: json['pcExamMarker'] as String? ?? 'ksap.ksapb.html',
       allowedScriptHosts: (json['allowedScriptHosts'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
@@ -135,6 +148,8 @@ class SchoolUrls {
         'pcHomeMarker': pcHomeMarker,
         'pcTimetableUrl': pcTimetableUrl,
         'pcTimetableMarker': pcTimetableMarker,
+        'pcExamUrl': effectivePcExamUrl,
+        'pcExamMarker': pcExamMarker,
         'allowedScriptHosts': allowedScriptHosts,
         'parserScriptUrl': parserScriptUrl,
       };

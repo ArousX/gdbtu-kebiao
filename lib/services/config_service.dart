@@ -42,14 +42,56 @@ class ConfigService {
     );
   }
 
-  /// Loads cached remote parser.js if available, otherwise bundled asset parser.js.
+  @visibleForTesting
+  static String extractParserVersion(String script) {
+    final m = RegExp(r"version\s*:\s*['\x22](\d+(?:\.\d+)*)['\x22]")
+        .firstMatch(script);
+    if (m != null) return m.group(1)!;
+    final header =
+        RegExp(r'Version:\s*(\d+(?:\.\d+)*)').firstMatch(script);
+    return header?.group(1) ?? '0';
+  }
+
+  @visibleForTesting
+  static int compareDotVersions(String a, String b) {
+    final pa = a.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final pb = b.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final len = pa.length > pb.length ? pa.length : pb.length;
+    for (var i = 0; i < len; i++) {
+      final va = i < pa.length ? pa[i] : 0;
+      final vb = i < pb.length ? pb[i] : 0;
+      if (va != vb) return va.compareTo(vb);
+    }
+    return 0;
+  }
+
+  @visibleForTesting
+  static bool shouldUseRemoteParser({
+    required String remoteScript,
+    required String bundledScript,
+  }) {
+    if (!remoteScript.contains('__GDBTU_PARSER__')) return false;
+    if (bundledScript.contains('parseKingoExamDocument') &&
+        !remoteScript.contains('parseKingoExamDocument')) {
+      return false;
+    }
+    final remoteVer = extractParserVersion(remoteScript);
+    final bundledVer = extractParserVersion(bundledScript);
+    return compareDotVersions(remoteVer, bundledVer) >= 0;
+  }
+
+  /// Loads cached remote parser.js ONLY if it is at least as new and capable
+  /// as the bundled asset parser.js (preventing stale remote hotfix scripts from
+  /// overriding new client features such as exam schedule scraping).
   Future<String> loadParserScript() async {
+    final bundled = await rootBundle.loadString('assets/config/parser.js');
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(_cachedParserKey);
-    if (cached != null && cached.contains('__GDBTU_PARSER__')) {
+    if (cached != null &&
+        shouldUseRemoteParser(remoteScript: cached, bundledScript: bundled)) {
       return cached;
     }
-    return rootBundle.loadString('assets/config/parser.js');
+    return bundled;
   }
 
   /// Silently checks https://arousx.fun/kebiao/config.json & parser.js.
@@ -78,7 +120,10 @@ class ConfigService {
               .timeout(const Duration(seconds: 6));
           if (jsRes.statusCode == 200) {
             final jsBody = utf8.decode(jsRes.bodyBytes);
-            if (jsBody.contains('__GDBTU_PARSER__')) {
+            final bundled =
+                await rootBundle.loadString('assets/config/parser.js');
+            if (shouldUseRemoteParser(
+                remoteScript: jsBody, bundledScript: bundled)) {
               await prefs.setString(_cachedParserKey, jsBody);
             }
           }
