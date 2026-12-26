@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 import '../models/app_config.dart';
 import '../models/timetable_state.dart';
+import '../ui/theme/app_theme.dart';
 
 class WidgetService {
   static const String appGroupId = 'group.fun.arousx.gdbtukebiao';
@@ -110,6 +111,7 @@ class WidgetService {
           'time': '$s-$e',
           'periodLabel': pLabel,
           'teacher': c.teacher,
+          'accent': _widgetAccent(c.colorIndex),
         };
       }).toList();
 
@@ -135,6 +137,10 @@ class WidgetService {
     }
   }
 
+  // Flutter 3.27 ships Color.value but does not yet expose toARGB32().
+  // ignore: deprecated_member_use
+  int _widgetAccent(int index) => CoursePalette.of(index).accent.value;
+
   String _buildSchedulePayloadJson(TimetableData data, AppRemoteConfig config) {
     final periods = config.bellSchedule
         .map((p) => {
@@ -157,6 +163,7 @@ class WidgetService {
               'endPeriod': c.endPeriod,
               'weeks': c.weeks,
               'isRetake': c.isRetake,
+              'accent': _widgetAccent(c.colorIndex),
             })
         .toList();
 

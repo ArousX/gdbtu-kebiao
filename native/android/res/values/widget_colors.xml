@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#FBFCFF</color>
+    <color name="widget_sky">#E6F1FF</color>
+    <color name="widget_mint">#96F1E6</color>
+    <color name="widget_violet">#C3ACFF</color>
+    <color name="widget_mist">#DEF9F8</color>
+    <color name="widget_lilac">#E8DFFF</color>
+    <color name="widget_ink">#16223F</color>
+    <color name="widget_secondary">#445676</color>
+    <color name="widget_accent">#304EA9</color>
+    <color name="widget_chip">#EFFFFFFF</color>
+    <color name="widget_focus">#E1EBFF</color>
+    <color name="widget_fade">#E7E7FF</color>
+    <color name="widget_track">#5079F8</color>
+</resources>

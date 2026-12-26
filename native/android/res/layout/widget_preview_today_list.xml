@@ -1,109 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_card"
-    android:orientation="vertical"
-    android:paddingLeft="13dp"
-    android:paddingTop="9dp"
-    android:paddingRight="13dp"
-    android:paddingBottom="10dp">
+    style="@style/WidgetSquare.Wide">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:includeFontPadding="false"
-        android:maxLines="1"
-        android:text="第14周 · 周一 12/7"
-        android:textColor="#1E5AA8"
-        android:textSize="11.5sp"
-        android:textStyle="bold" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="前端开发技术"
-            android:textColor="#0F172A"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="08:00 - 09:40 · 1-2节  明辨楼302"
-            android:textColor="#64748B"
-            android:textSize="10sp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginBottom="4dp" android:orientation="horizontal"
+        android:paddingLeft="7dp" android:paddingRight="7dp"
+        android:gravity="center_vertical">
+        <ImageView android:layout_width="17dp"
+            android:layout_height="17dp" android:layout_marginEnd="5dp"
+            android:src="@drawable/widget_calendar" android:importantForAccessibility="no" />
+        <TextView style="@style/WidgetLine"
+            android:textStyle="bold" android:textColor="@color/widget_accent"
+            android:textSize="14sp" android:text="今日课表" />
+        <TextView style="@style/WidgetLine.Detail"
+            android:layout_width="0dp" android:layout_weight="1" android:gravity="end"
+            android:layout_marginStart="6dp" android:text="第17周 · 周一 12/21" />
     </LinearLayout>
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:orientation="vertical">
+    <FrameLayout android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1">
+        <ImageView android:layout_width="match_parent"
+            android:layout_height="match_parent" android:layout_marginTop="1dp"
+            android:layout_marginBottom="1dp" android:scaleType="fitXY"
+            android:src="@drawable/widget_mark_active" android:importantForAccessibility="no" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="Java Web 应用开发"
-            android:textColor="#0F172A"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+            android:paddingLeft="7dp" android:paddingRight="7dp"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <TextView style="@style/WidgetLine"
+                    android:textStyle="bold" android:textColor="@color/widget_accent" android:text="08:00" />
+            </LinearLayout>
+            <ImageView android:layout_width="4dp"
+                android:layout_height="16dp" android:layout_marginStart="7dp"
+                android:layout_marginEnd="7dp" android:importantForAccessibility="no"
+                android:src="@drawable/widget_mark" android:tint="#3B82F6" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1.35" android:orientation="vertical">
+                <TextView style="@style/WidgetLine"
+                    android:textStyle="bold" android:text="前端开发技术" />
+            </LinearLayout>
+            <TextView style="@style/WidgetLine.Room"
+                android:layout_width="0dp" android:layout_weight="1" android:gravity="end"
+                android:layout_marginStart="4dp" android:text="明辨楼302" />
+        </LinearLayout>
+    </FrameLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="10:00 - 11:40 · 3-4节  明辨楼504"
-            android:textColor="#64748B"
-            android:textSize="10sp" />
-    </LinearLayout>
+    <FrameLayout android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+            android:paddingLeft="7dp" android:paddingRight="7dp"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <TextView style="@style/WidgetLine"
+                    android:textStyle="bold" android:text="10:00" />
+            </LinearLayout>
+            <ImageView android:layout_width="4dp"
+                android:layout_height="16dp" android:layout_marginStart="7dp"
+                android:layout_marginEnd="7dp" android:importantForAccessibility="no"
+                android:src="@drawable/widget_mark" android:tint="#10B981" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1.35" android:orientation="vertical">
+                <TextView style="@style/WidgetLine"
+                    android:textStyle="bold" android:text="数据结构与算法" />
+            </LinearLayout>
+            <TextView style="@style/WidgetLine.Room"
+                android:layout_width="0dp" android:layout_weight="1" android:gravity="end"
+                android:layout_marginStart="4dp" android:textColor="@color/widget_secondary" android:text="明辨楼201" />
+        </LinearLayout>
+    </FrameLayout>
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="数据库原理与应用"
-            android:textColor="#0F172A"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="14:30 - 16:10 · 5-6节  笃行楼208"
-            android:textColor="#64748B"
-            android:textSize="10sp" />
-    </LinearLayout>
+    <FrameLayout android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+            android:paddingLeft="7dp" android:paddingRight="7dp"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <TextView style="@style/WidgetLine"
+                    android:textStyle="bold" android:text="14:30" />
+            </LinearLayout>
+            <ImageView android:layout_width="4dp"
+                android:layout_height="16dp" android:layout_marginStart="7dp"
+                android:layout_marginEnd="7dp" android:importantForAccessibility="no"
+                android:src="@drawable/widget_mark" android:tint="#8B5CF6" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1.35" android:orientation="vertical">
+                <TextView style="@style/WidgetLine"
+                    android:textStyle="bold" android:text="数据库原理" />
+            </LinearLayout>
+            <TextView style="@style/WidgetLine.Room"
+                android:layout_width="0dp" android:layout_weight="1" android:gravity="end"
+                android:layout_marginStart="4dp" android:textColor="@color/widget_secondary" android:text="明辨楼210" />
+        </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

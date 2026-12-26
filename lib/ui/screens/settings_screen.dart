@@ -241,7 +241,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '选择一款样式直接添加到手机桌面，不进 App 也能随时看教室和下节倒计时：',
+                  '选择一款添加到桌面，随时查看教室、上下课时间和课间状态。',
                   style: TextStyle(
                     fontSize: 13,
                     height: 1.5,
@@ -255,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ListTile(
                         leading: const Icon(Icons.view_agenda_outlined),
                         title: const Text('今日课表（推荐 · 宽卡）'),
-                        subtitle: const Text('展示今日最多 3 节剩余课程，课后自动切明日预告'),
+                        subtitle: const Text('随高度显示 1–5 门课，课后自动预告明天的课程'),
                         trailing: const Icon(Icons.add_circle_outline_rounded),
                         onTap: () => _pinWidgetFromSheet(ctx, 'today', '今日课表'),
                       ),
@@ -263,7 +263,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ListTile(
                         leading: const Icon(Icons.crop_square_rounded),
                         title: const Text('下一节课（小巧 · 方卡）'),
-                        subtitle: const Text('紧凑展示下一节课程名、教室与上课时间'),
+                        subtitle: const Text('突出课程和教室，课间显示继续上课的时间'),
                         trailing: const Icon(Icons.add_circle_outline_rounded),
                         onTap: () => _pinWidgetFromSheet(ctx, 'next', '下一节课'),
                       ),

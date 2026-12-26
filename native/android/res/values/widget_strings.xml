@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_next_name">下一节课</string>
-    <string name="widget_next_desc">实时显示下一节课名称、教室与上课时间</string>
+    <string name="widget_next_desc">显示课程和教室，按作息切换上课、课间和明日预告</string>
     <string name="widget_list_name">今日课表</string>
-    <string name="widget_list_desc">显示今日剩余课程列表，课后自动切明日预告</string>
+    <string name="widget_list_desc">分列显示时间、课程和教室，拉高可查看更多课程</string>
 </resources>
