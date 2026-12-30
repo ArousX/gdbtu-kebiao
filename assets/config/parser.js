@@ -1,6 +1,6 @@
 /**
  * GDBTU (广东工商职业技术大学) Kingo PC Timetable Parser & Auto-Sync Helper
- * Version: 2026.12.18.3
+ * Version: 2026.12.30.2
  *
  * Runs locally inside the Flutter InAppWebView. Zero credentials or PII are ever
  * collected or transmitted outside the device.
@@ -495,7 +495,21 @@
     }
     const tokens = text.split(' ').filter(Boolean);
     const campus = tokens.length > 1 && tokens[0].endsWith('校区') ? tokens[0] : '';
-    const room = tokens.length > 1 ? tokens[tokens.length - 1] : text;
+    let rest = campus ? tokens.slice(1) : tokens.slice();
+    // Kingo formats locations as "<校区> <教学楼> <教学楼+教室> [附加说明]"
+    // e.g. "星湖校区 明辨楼 明辨楼113 阶梯课室" -> room "明辨楼113 阶梯课室"
+    // e.g. "大旺校区 孵化器楼六幢 孵化器楼6-407" -> room "孵化器楼6-407"
+    if (rest.length >= 2) {
+      const building = rest[0];
+      const roomHead = rest[1];
+      if (
+        roomHead.startsWith(building) ||
+        (building.length >= 2 && roomHead.startsWith(building.slice(0, 2)))
+      ) {
+        rest = rest.slice(1);
+      }
+    }
+    const room = rest.length > 0 ? rest.join(' ') : text;
     return { location: text, campus, room };
   }
 
@@ -540,22 +554,32 @@
     let examTable = null;
     let colIdx = null;
 
-    for (const tbl of tables) {
+    // Iterate from innermost (last) table backwards so an outer layout wrapper table
+    // never hijacks the inner exam report table.
+    for (let t = tables.length - 1; t >= 0; t--) {
+      const tbl = tables[t];
       const rows = Array.from(tbl.querySelectorAll('tr'));
       for (const row of rows) {
         const cells = Array.from(row.querySelectorAll('td, th')).map((c) =>
           (c.textContent || '').replace(/\s+/g, '').trim()
         );
-        const courseIdx = cells.findIndex((h) => h === '课程' || h.includes('课程'));
-        const timeIdx = cells.findIndex((h) => h.includes('考试时间'));
+        if (cells.length < 3 || cells.length > 15) continue;
+        const courseIdx = cells.findIndex(
+          (h) => h.length <= 20 && (h === '课程' || h.includes('课程'))
+        );
+        const timeIdx = cells.findIndex(
+          (h) => h.length <= 20 && h.includes('考试时间')
+        );
         if (courseIdx !== -1 && timeIdx !== -1) {
           examTable = tbl;
           colIdx = {
             course: courseIdx,
-            credits: cells.findIndex((h) => h.includes('学分')),
+            credits: cells.findIndex((h) => h.length <= 20 && h.includes('学分')),
             time: timeIdx,
-            location: cells.findIndex((h) => h.includes('考试地点') || h.includes('地点')),
-            seat: cells.findIndex((h) => h.includes('座位')),
+            location: cells.findIndex(
+              (h) => h.length <= 20 && (h.includes('考试地点') || h.includes('地点'))
+            ),
+            seat: cells.findIndex((h) => h.length <= 20 && h.includes('座位')),
           };
           break;
         }
@@ -649,6 +673,48 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  function selectOptionValue(sel, value) {
+    if (!sel) return;
+    const target = String(value == null ? '' : value);
+    const opts = Array.from(sel.options || []);
+    let matchedIdx = -1;
+    for (let i = 0; i < opts.length; i++) {
+      if (String(opts[i].value || '') === target || String(opts[i].value || '').trim() === target.trim()) {
+        matchedIdx = i;
+        opts[i].selected = true;
+      } else {
+        opts[i].selected = false;
+      }
+    }
+    if (matchedIdx >= 0) {
+      sel.selectedIndex = matchedIdx;
+      sel.value = opts[matchedIdx].value;
+    } else {
+      sel.value = target;
+    }
+  }
+
+  function dispatchChangeEvent(el, doc, win) {
+    if (!el) return;
+    try {
+      if (win && typeof win.Event === 'function') {
+        el.dispatchEvent(new win.Event('change', { bubbles: true }));
+        return;
+      }
+    } catch (_) {}
+    try {
+      if (doc && typeof doc.createEvent === 'function') {
+        const ev = doc.createEvent('HTMLEvents');
+        ev.initEvent('change', true, false);
+        el.dispatchEvent(ev);
+        return;
+      }
+    } catch (_) {}
+    try {
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (_) {}
+  }
+
   function submitExamReportAndWait(doc, frmReport, btnQry, actionForm) {
     return new Promise((resolve) => {
       let settled = false;
@@ -661,8 +727,8 @@
         }
         resolve();
       };
-      const onLoad = () => setTimeout(done, 50);
-      const timer = setTimeout(done, 4500);
+      const onLoad = () => setTimeout(done, 120);
+      const timer = setTimeout(done, 6000);
       if (frmReport && frmReport.addEventListener) {
         frmReport.addEventListener('load', onLoad);
       }
@@ -710,6 +776,19 @@
     }
     params.set('xnxq', meta.semesterCode);
     params.set('kslc', meta.roundCode);
+    // Kingo's DoSubmit() populates hidden xn/xq/title/menucode_current before posting;
+    // fill them here so the fast fetch path does not submit blank xn/xq.
+    const xnxqMatch = String(meta.semesterCode || '').match(/^(\d{4})[-]?(\d+)$/);
+    if (xnxqMatch) {
+      if (!String(params.get('xn') || '').trim()) params.set('xn', xnxqMatch[1]);
+      if (!String(params.get('xq') || '').trim()) params.set('xq', xnxqMatch[2]);
+    }
+    if (!String(params.get('menucode_current') || '').trim()) {
+      params.set('menucode_current', 'S20403');
+    }
+    if (meta.semesterName && !String(params.get('title') || '').trim()) {
+      params.set('title', meta.semesterName);
+    }
 
     const ctrl = typeof win.AbortController === 'function' ? new win.AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
@@ -733,7 +812,13 @@
         return null;
       }
       const parsedDoc = new win.DOMParser().parseFromString(html, 'text/html');
-      return parseKingoExamDocument(parsedDoc, meta);
+      const parsed = parseKingoExamDocument(parsedDoc, meta);
+      // Do not trust an empty result from the blind fetch shortcut (hidden fields
+      // populated by Kingo's DoSubmit may differ); fall back to native btnQry.click().
+      if (!parsed || !parsed.exams || parsed.exams.length === 0) {
+        return null;
+      }
+      return parsed;
     } catch (_) {
       return null;
     } finally {
@@ -769,6 +854,12 @@
           throw new Error('考试查询表单尚未加载完成');
         }
 
+        // Wait if #xnxq only has the initial blank <option value=""> while getDropLists.action loads.
+        const semWaitStart = Date.now();
+        while (!hasRealSemesterOptions(xnxqSel) && Date.now() - semWaitStart < 3500) {
+          await delayMs(80);
+        }
+
         const allSemesters = Array.from(xnxqSel.options)
           .filter((o) => String(o.value || '').trim().length > 0)
           .map((o) => ({
@@ -779,7 +870,7 @@
 
         // Only query the current/latest semester so exam refresh stays fast.
         semesters = allSemesters.slice(0, 1);
-        const deadlineAt = Date.now() + 18000;
+        const deadlineAt = Date.now() + 24000;
 
         for (const sem of semesters) {
           if (Date.now() > deadlineAt) break;
@@ -818,40 +909,46 @@
 
           if (rounds.length === 0) {
             kslcSel.innerHTML = '';
-            xnxqSel.value = sem.code;
-            if (typeof xnxqSel.onchange === 'function') {
-              xnxqSel.onchange();
-            } else if (typeof win.cGrade === 'function') {
-              win.cGrade();
-            } else {
-              xnxqSel.dispatchEvent(new Event('change', { bubbles: true }));
-            }
+            selectOptionValue(xnxqSel, sem.code);
+            dispatchChangeEvent(xnxqSel, doc, win);
 
             const waitStart = Date.now();
-            while (Date.now() - waitStart < 2200 && Date.now() < deadlineAt) {
+            let retriedCGrade = false;
+            // Wait up to 6000ms for getDropLists.action over WebVPN; do NOT break early
+            // just because Kingo inserted a blank <option value=""> while AJAX is in flight.
+            while (Date.now() - waitStart < 6000 && Date.now() < deadlineAt) {
               rounds = collectRounds();
               if (rounds.length > 0) {
-                await delayMs(60);
+                await delayMs(80);
                 rounds = collectRounds();
                 break;
               }
-              // Kingo inserts a blank <option value=""> even when a term has 0 rounds yet.
-              if (
-                kslcSel.options &&
-                kslcSel.options.length > 0 &&
-                Date.now() - waitStart > 450
-              ) {
-                break;
+              if (!retriedCGrade && Date.now() - waitStart > 1600) {
+                retriedCGrade = true;
+                try {
+                  if (typeof win.cGrade === 'function') {
+                    win.cGrade();
+                  } else if (typeof xnxqSel.onchange === 'function') {
+                    xnxqSel.onchange();
+                  }
+                } catch (_) {}
               }
-              await delayMs(60);
+              await delayMs(80);
             }
           }
 
           if (rounds.length === 0) continue;
 
+          // Prioritize final exam rounds first so native DoSubmit hits the primary schedule immediately.
+          rounds.sort((a, b) => {
+            const rank = (r) =>
+              r.name.includes('期末') ? 0 : r.name.includes('期中') ? 1 : 2;
+            return rank(a) - rank(b);
+          });
+
           hostWin.__GDBTU_EXAM_PROGRESS__ = {
             semesterName: sem.name,
-            message: `正在并发读取 ${rounds.length} 个考试轮次...`,
+            message: `正在读取 ${rounds.length} 个考试轮次...`,
           };
 
           // Fast path: concurrent same-origin fetch() without iframe reloads
@@ -876,7 +973,12 @@
                 roundName: round.name,
                 message: `正在读取 ${round.name || sem.name}...`,
               };
-              kslcSel.value = round.code;
+              if (String(xnxqSel.value || '').trim() !== sem.code) {
+                selectOptionValue(xnxqSel, sem.code);
+              }
+              selectOptionValue(kslcSel, round.code);
+              dispatchChangeEvent(kslcSel, doc, win);
+              hostWin.__GDBTU_LAST_EXAM_ALERT__ = '';
               await submitExamReportAndWait(doc, frmReport, btnQry, actionForm);
               const reportDoc = frmReport.contentDocument;
               if (reportDoc) {
@@ -941,11 +1043,18 @@
     return false;
   }
 
+  function hasRealSemesterOptions(xnxq) {
+    if (!xnxq || !xnxq.options) return false;
+    return Array.from(xnxq.options).some(
+      (o) => String(o.value || '').trim().length > 0
+    );
+  }
+
   function isExamFormDocReady(d) {
     if (!d) return false;
     const xnxq = d.getElementById('xnxq');
     const kslc = d.getElementById('kslc');
-    return Boolean(xnxq && kslc && xnxq.options && xnxq.options.length > 0);
+    return Boolean(xnxq && kslc && hasRealSemesterOptions(xnxq));
   }
 
   function findExamFrameInDesk(rootDoc) {
@@ -1162,6 +1271,65 @@
     };
   }
 
+  /**
+   * Semester-specific school schedule adjustment hotfix:
+   * For 2026-2027学年第一学期, Week 19 Mon–Wed follows Week 5 Mon–Wed classes
+   * (school did not sync Week 19 into Kingo timetable).
+   * Clones matching Week-5 Mon–Wed slots as standalone Week-19 entries so
+   * existing synced course IDs and user tweaks stay untouched, and skips any
+   * course slot that already includes Week 19 natively.
+   */
+  function applySemesterAdjustments(courses, semesterName, calendar) {
+    if (!Array.isArray(courses) || courses.length === 0) return courses;
+    const sem = String(
+      semesterName || (calendar && calendar.semesterName) || ''
+    );
+    const startMonday = String((calendar && calendar.startMonday) || '');
+    const is2026Term1 =
+      sem.includes('2026-2027学年第一学期') || startMonday === '2026-08-31';
+    if (!is2026Term1) return courses;
+
+    const existingWeek19Slots = new Set();
+    for (const c of courses) {
+      if (Array.isArray(c.weeks) && c.weeks.includes(19)) {
+        existingWeek19Slots.add(
+          `${c.name}|${c.dayOfWeek}|${c.startPeriod}|${c.endPeriod}`
+        );
+      }
+    }
+
+    const cloned = [];
+    for (const c of courses) {
+      if (
+        c.dayOfWeek >= 1 &&
+        c.dayOfWeek <= 3 &&
+        Array.isArray(c.weeks) &&
+        c.weeks.includes(5) &&
+        !c.weeks.includes(19)
+      ) {
+        const slotKey = `${c.name}|${c.dayOfWeek}|${c.startPeriod}|${c.endPeriod}`;
+        if (existingWeek19Slots.has(slotKey)) continue;
+        existingWeek19Slots.add(slotKey);
+        cloned.push({
+          ...c,
+          weeks: [19],
+          weeksText: '19周（第5周调课）',
+        });
+      }
+    }
+    return cloned.length ? courses.concat(cloned) : courses;
+  }
+
+  function extractSemesterNameFromDoc(doc) {
+    try {
+      const text = (doc && doc.body && doc.body.textContent) || '';
+      const m = text.match(/(\d{4}-\d{4}学年第[一二]学期)/);
+      return m ? m[1] : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function probeWebViewState(config, mode) {
     const syncMode = mode || 'timetable'; // 'timetable' | 'exam' | 'all'
     const href = String(window.location.href || '');
@@ -1189,7 +1357,7 @@
     // 2b. Fallback if exam schedule page (`ksap.ksapb.html`) was opened directly
     if (href.includes(urls.pcExamMarker || 'ksap.ksapb.html')) {
       const xnxqSel = document.getElementById('xnxq');
-      if (!xnxqSel || !xnxqSel.options || xnxqSel.options.length === 0) {
+      if (!hasRealSemesterOptions(xnxqSel)) {
         return { stage: 'WAITING_EXAMS', progress: { message: '正在加载考试查询页...' } };
       }
       if (window.__GDBTU_EXAM_RESULT__) {
@@ -1221,12 +1389,18 @@
         if (parsed.courses.length > 0 || parsed.unslottedCourses.length > 0) {
           const semName =
             nested.semesterName ||
+            extractSemesterNameFromDoc(nested.reportDoc) ||
             (window.__GDBTU_CALENDAR__ && window.__GDBTU_CALENDAR__.semesterName) ||
             null;
+          const adjustedCourses = applySemesterAdjustments(
+            parsed.courses,
+            semName,
+            window.__GDBTU_CALENDAR__
+          );
           if (syncMode === 'all') {
             window.__GDBTU_ALL_TIMETABLE__ = {
               semesterName: semName,
-              courses: parsed.courses,
+              courses: adjustedCourses,
               unslottedCourses: parsed.unslottedCourses,
             };
             return runInPlaceExamStep(document, window);
@@ -1234,7 +1408,7 @@
           return {
             stage: 'DONE',
             semesterName: semName,
-            courses: parsed.courses,
+            courses: adjustedCourses,
             unslottedCourses: parsed.unslottedCourses,
           };
         }
@@ -1305,10 +1479,16 @@
         const reportDoc = frmReport.contentDocument;
         const parsed = parseKingoReportDocument(reportDoc);
         if (parsed.courses.length > 0 || parsed.unslottedCourses.length > 0) {
+          const resolvedSem = semesterName || extractSemesterNameFromDoc(reportDoc);
+          const adjustedCourses = applySemesterAdjustments(
+            parsed.courses,
+            resolvedSem,
+            window.__GDBTU_CALENDAR__
+          );
           return {
             stage: 'DONE',
-            semesterName,
-            courses: parsed.courses,
+            semesterName: resolvedSem,
+            courses: adjustedCourses,
             unslottedCourses: parsed.unslottedCourses,
           };
         }
@@ -1320,10 +1500,16 @@
     if (href.includes('wsxk.xskcb10319.jsp')) {
       const parsed = parseKingoReportDocument(document);
       if (parsed.courses.length > 0 || parsed.unslottedCourses.length > 0) {
+        const resolvedSem = extractSemesterNameFromDoc(document);
+        const adjustedCourses = applySemesterAdjustments(
+          parsed.courses,
+          resolvedSem,
+          window.__GDBTU_CALENDAR__
+        );
         return {
           stage: 'DONE',
-          semesterName: null,
-          courses: parsed.courses,
+          semesterName: resolvedSem,
+          courses: adjustedCourses,
           unslottedCourses: parsed.unslottedCourses,
         };
       }
@@ -1334,13 +1520,15 @@
   }
 
   const api = {
-    version: '2026.12.18.2',
+    version: '2026.12.30.2',
     expandWeeks,
     parseCourseBlockHtml,
     parseKingoReportDocument,
+    applySemesterAdjustments,
     parseExamTime,
     parseExamLocation,
     parseKingoExamDocument,
+    hasRealSemesterOptions,
     computeSemesterStartMonday,
     extractCalendarFromHomesDocument,
     probeWebViewState,

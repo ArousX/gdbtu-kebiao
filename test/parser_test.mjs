@@ -267,6 +267,28 @@ assert.deepEqual(loc1, {
   room: '孵化器楼6-407',
 });
 
+// Real 2026-2027 term 1 location with space before 阶梯课室 must retain room number
+const loc2 = parser.parseExamLocation('星湖校区 明辨楼 明辨楼113 阶梯课室');
+assert.deepEqual(loc2, {
+  location: '星湖校区 明辨楼 明辨楼113 阶梯课室',
+  campus: '星湖校区',
+  room: '明辨楼113 阶梯课室',
+});
+
+const loc3 = parser.parseExamLocation('星湖校区 明湖田径场 明湖田径场102');
+assert.deepEqual(loc3, {
+  location: '星湖校区 明湖田径场 明湖田径场102',
+  campus: '星湖校区',
+  room: '明湖田径场102',
+});
+
+// Blank placeholder <option value=""> must NOT be treated as loaded semester options
+assert.equal(parser.hasRealSemesterOptions({ options: [{ value: '' }] }), false);
+assert.equal(
+  parser.hasRealSemesterOptions({ options: [{ value: '' }, { value: '20260' }] }),
+  true
+);
+
 // 5. Test parseKingoExamDocument with real table structure + dynamic column order + empty state
 const examTable = table([
   tr([
@@ -319,6 +341,24 @@ assert.equal(examParsed.exams[0].campus, '大旺校区');
 assert.equal(examParsed.exams[0].room, '孵化器楼6-407');
 assert.equal(examParsed.exams[0].seatNo, '22');
 
+// Nested wrapper table containing the inner exam table should select the innermost exam table
+const wrapperExamTable = table([tr([makeNode('td', '', examTable.outerHTML, [examTable])])]);
+const nestedExamDoc = {
+  body: { textContent: '广东工商职业技术大学考试安排表' },
+  querySelector() { return null; },
+  querySelectorAll(sel) {
+    if (sel.toLowerCase() === 'table') return [wrapperExamTable, examTable];
+    return [];
+  },
+};
+const nestedExamParsed = parser.parseKingoExamDocument(nestedExamDoc, {
+  semesterCode: '20260',
+  semesterName: '2026-2027学年第一学期',
+  roundCode: '2',
+  roundName: '2026-2027学年第一学期期末考试',
+});
+assert.equal(nestedExamParsed.exams.length, 2);
+
 // Swapped column order should still map dynamically
 const swappedExamTable = table([
   tr([
@@ -367,6 +407,29 @@ const emptyExamParsed = parser.parseKingoExamDocument(emptyExamDoc, {
 });
 assert.equal(emptyExamParsed.isEmpty, true);
 assert.deepEqual(emptyExamParsed.exams, []);
+
+// 5. Semester adjustment hotfix: 2026-2027学年第一学期 Week 19 Mon–Wed follows Week 5 Mon–Wed
+const sampleAdjCourses = [
+  { name: '大学英语（三）', teacher: '刘凤侠', dayOfWeek: 1, startPeriod: 5, endPeriod: 6, weeks: [1, 2, 3, 4, 5, 7], weeksText: '1-5,7周', location: '信义楼304' },
+  { name: '前端开发技术', teacher: '郭源', dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1, 2, 3, 4, 7, 18], weeksText: '1-4,7,18周', location: '明辨楼302' },
+  { name: '数据库原理', teacher: '崔迪', dayOfWeek: 2, startPeriod: 5, endPeriod: 6, weeks: [1, 5, 17], weeksText: '1,5,17周', location: '明辨楼210' },
+  { name: '中华优秀传统文化', teacher: '李广宽', dayOfWeek: 3, startPeriod: 1, endPeriod: 2, weeks: [1, 5, 16], weeksText: '1,5,16周', location: '博学楼113' },
+  { name: '周四课程', teacher: '张老师', dayOfWeek: 4, startPeriod: 3, endPeriod: 4, weeks: [1, 5, 16], weeksText: '1,5,16周', location: '致知楼101' },
+  { name: '原生已含19周', teacher: '王老师', dayOfWeek: 2, startPeriod: 1, endPeriod: 2, weeks: [5, 19], weeksText: '5,19周', location: '致知楼102' },
+];
+const adjusted2026 = parser.applySemesterAdjustments(sampleAdjCourses, '2026-2027学年第一学期', null);
+assert.equal(adjusted2026.length, sampleAdjCourses.length + 3);
+const clonedW19 = adjusted2026.filter((c) => c.weeksText === '19周（第5周调课）');
+assert.deepEqual(
+  clonedW19.map((c) => `${c.name}@d${c.dayOfWeek}`),
+  ['大学英语（三）@d1', '数据库原理@d2', '中华优秀传统文化@d3']
+);
+assert.ok(clonedW19.every((c) => c.weeks.length === 1 && c.weeks[0] === 19));
+// Original courses keep their exact weeks intact
+assert.deepEqual(adjusted2026[0].weeks, [1, 2, 3, 4, 5, 7]);
+// Other semesters are unaffected
+const otherSem = parser.applySemesterAdjustments(sampleAdjCourses, '2026-2027学年第二学期', { startMonday: '2027-03-01' });
+assert.equal(otherSem.length, sampleAdjCourses.length);
 
 console.log(
   'ALL PARSER TESTS PASSED! Parsed courses:',
